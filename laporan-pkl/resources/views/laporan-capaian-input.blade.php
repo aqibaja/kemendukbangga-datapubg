@@ -179,6 +179,24 @@
                             <div><label class="lbl">Lapor</label><input type="number" name="ppks_cakupan_lapor" class="inp" value="{{ $d['ppks']['cakupan_laporan']['lapor'] ?? '' }}"></div>
                             <div><label class="lbl">Persentase (%)</label><input type="text" name="ppks_cakupan_persen" class="inp" value="{{ $d['ppks']['cakupan_laporan']['persentase'] ?? '' }}"></div>
                         </div>
+
+                        {{-- KAMPUNG KB --}}
+                        <h3 class="text-lg font-bold text-sky-700 mb-3 border-l-4 border-sky-500 pl-3">7. Kampung KB Terintegrasi Lebih Dari 7 Lintas Sektor</h3>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+                            <div><label class="lbl">Jumlah Kampung KB</label><input type="number" name="kkb_jumlah" class="inp" value="{{ $d['kampung_kb']['jumlah'] ?? '' }}"></div>
+                        </div>
+                        <p class="text-xs font-semibold text-gray-500 mb-2 uppercase">a. Capaian Kumulatif</p>
+                        <div class="grid grid-cols-3 gap-3 mb-3">
+                            <div><label class="lbl">Target Kumulatif</label><input type="number" name="kkb_kumulatif_target" id="kkb_kumulatif_target" class="inp" value="{{ $d['kampung_kb']['kumulatif']['target'] ?? '' }}"></div>
+                            <div><label class="lbl">Capaian Kumulatif</label><input type="number" name="kkb_kumulatif_capaian" id="kkb_kumulatif_capaian" class="inp" value="{{ $d['kampung_kb']['kumulatif']['capaian'] ?? '' }}"></div>
+                            <div><label class="lbl">Persentase (%)</label><input type="text" name="kkb_kumulatif_persen" id="kkb_kumulatif_persen" class="inp" value="{{ $d['kampung_kb']['kumulatif']['persentase'] ?? '' }}"></div>
+                        </div>
+                        <p class="text-xs font-semibold text-gray-500 mb-2 uppercase">b. Capaian Penambahan (Tahun Berjalan)</p>
+                        <div class="grid grid-cols-3 gap-3 mb-6">
+                            <div><label class="lbl">Target Penambahan</label><input type="number" name="kkb_penambahan_target" id="kkb_penambahan_target" class="inp" value="{{ $d['kampung_kb']['penambahan']['target'] ?? '' }}"></div>
+                            <div><label class="lbl">Capaian Penambahan</label><input type="number" name="kkb_penambahan_capaian" id="kkb_penambahan_capaian" class="inp" value="{{ $d['kampung_kb']['penambahan']['capaian'] ?? '' }}"></div>
+                            <div><label class="lbl">Persentase (%)</label><input type="text" name="kkb_penambahan_persen" id="kkb_penambahan_persen" class="inp" value="{{ $d['kampung_kb']['penambahan']['persentase'] ?? '' }}"></div>
+                        </div>
                     </div>
 
                     {{-- ======================== CAPAIAN PROGRAM ======================== --}}
@@ -464,10 +482,30 @@
             });
         }
 
+        function bindAutoPercentage(targetId, capaianId, persenId) {
+            const targetEl = document.getElementById(targetId);
+            const capaianEl = document.getElementById(capaianId);
+            const persenEl = document.getElementById(persenId);
+            if (!targetEl || !capaianEl || !persenEl) return;
+
+            const recalc = () => {
+                const t = parseFloat(targetEl.value);
+                const c = parseFloat(capaianEl.value);
+                if (!isNaN(t) && t > 0 && !isNaN(c)) {
+                    persenEl.value = ((c / t) * 100).toFixed(2);
+                }
+            };
+
+            targetEl.addEventListener('input', recalc);
+            capaianEl.addEventListener('input', recalc);
+        }
+
         // Init on page load
         document.addEventListener('DOMContentLoaded', () => {
             toggleFormSections();
             toggleElsimilMonths();
+            bindAutoPercentage('kkb_kumulatif_target', 'kkb_kumulatif_capaian', 'kkb_kumulatif_persen');
+            bindAutoPercentage('kkb_penambahan_target', 'kkb_penambahan_capaian', 'kkb_penambahan_persen');
         });
     </script>
 </x-layout>

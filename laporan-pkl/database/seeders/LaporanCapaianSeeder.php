@@ -208,5 +208,109 @@ class LaporanCapaianSeeder extends Seeder
                 ]
             ]
         );
+
+        // 7. Seed Contoh Laporan Capaian Oktober 2026 - Pengendalian Lapangan (termasuk Kampung KB)
+        LaporanCapaian::updateOrCreate(
+            ['tipe' => 'pengendalian_lapangan', 'bulan' => 10, 'tahun' => 2026],
+            [
+                'judul' => 'Capaian Pengendalian Lapangan KemendukBangga BKKBN Prov Aceh Bulan Oktober Tahun 2026',
+                'dibuat_oleh' => $admin->id,
+                'data' => [
+                    'bkb' => [
+                        'cakupan_laporan' => [
+                            'ada' => 5682,
+                            'lapor' => 5580,
+                            'persentase' => 98.20,
+                        ],
+                        'anak_hadir_kka' => [
+                            'hadir' => 172580,
+                            'menggunakan_kka' => 168963,
+                            'persentase' => 97.90,
+                        ],
+                        'keluarga_ikut_bkb' => [
+                            'target' => 188201,
+                            'capaian' => 147653,
+                            'persentase' => 78.45,
+                        ],
+                        'pembinaan_baduta' => [
+                            'target' => 225307,
+                            'capaian' => 117404,
+                            'persentase' => 42.11,
+                        ],
+                    ],
+                    'bkr' => [
+                        'cakupan_laporan' => [
+                            'ada' => 3814,
+                            'lapor' => 3736,
+                            'persentase' => 97.95,
+                        ],
+                        'anggota_hadir' => [
+                            'jumlah' => 145495,
+                            'hadir' => 127276,
+                            'persentase' => 87.48,
+                        ],
+                    ],
+                    'bkl' => [
+                        'cakupan_laporan' => [
+                            'ada' => 3882,
+                            'lapor' => 3806,
+                            'persentase' => 98.04,
+                        ],
+                        'anggota_hadir' => [
+                            'jumlah_keluarga' => 81787,
+                            'keluarga_hadir' => 72953,
+                            'lansia_hadir' => 37813,
+                            'total_hadir' => 110766,
+                            'persentase' => 135.43,
+                        ],
+                    ],
+                    'pikr' => [
+                        'cakupan_laporan' => [
+                            'ada' => 2025,
+                            'lapor' => 1936,
+                            'persentase' => 95.60,
+                        ],
+                        'anggota_hadir' => [
+                            'jumlah_remaja' => 447739,
+                            'target' => 44778,
+                            'hadir' => 61697,
+                            'persentase' => 137.78,
+                        ],
+                    ],
+                    'uppka' => [
+                        'cakupan_laporan' => [
+                            'ada' => 1560,
+                            'lapor' => 1524,
+                            'persentase' => 97.69,
+                        ],
+                        'anggota_hadir' => [
+                            'jumlah_keluarga' => 19725,
+                            'hadir' => 17616,
+                            'persentase' => 89.31,
+                        ],
+                    ],
+                    'ppks' => [
+                        'cakupan_laporan' => [
+                            'ada' => 285,
+                            'lapor' => 274,
+                            'persentase' => 96.14,
+                        ],
+                    ],
+                    'kampung_kb' => [
+                        'jumlah' => 6509,
+                        'kumulatif' => [
+                            'target' => 3464,
+                            'capaian' => 4947,
+                            'persentase' => 142.81,
+                        ],
+                        'penambahan' => [
+                            'target' => 2228,
+                            'capaian' => 3711,
+                            'persentase' => 166.56,
+                        ],
+                    ],
+                ]
+            ]
+        );
     }
 }

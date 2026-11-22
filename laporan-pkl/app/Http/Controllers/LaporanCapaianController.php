@@ -223,6 +223,23 @@ class LaporanCapaianController extends Controller
                     'persentase' => $this->dec($request->ppks_cakupan_persen),
                 ],
             ],
+            'kampung_kb' => [
+                'jumlah' => $this->num($request->kkb_jumlah),
+                'kumulatif' => [
+                    'target'     => $kkbKumTarget = $this->num($request->kkb_kumulatif_target),
+                    'capaian'    => $kkbKumCapaian = $this->num($request->kkb_kumulatif_capaian),
+                    'persentase' => ($request->kkb_kumulatif_persen !== null && $request->kkb_kumulatif_persen !== '')
+                        ? $this->dec($request->kkb_kumulatif_persen)
+                        : ($kkbKumTarget > 0 ? round(($kkbKumCapaian / $kkbKumTarget) * 100, 2) : 0),
+                ],
+                'penambahan' => [
+                    'target'     => $kkbPenTarget = $this->num($request->kkb_penambahan_target),
+                    'capaian'    => $kkbPenCapaian = $this->num($request->kkb_penambahan_capaian),
+                    'persentase' => ($request->kkb_penambahan_persen !== null && $request->kkb_penambahan_persen !== '')
+                        ? $this->dec($request->kkb_penambahan_persen)
+                        : ($kkbPenTarget > 0 ? round(($kkbPenCapaian / $kkbPenTarget) * 100, 2) : 0),
+                ],
+            ],
         ];
     }
 

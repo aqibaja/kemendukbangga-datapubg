@@ -50,8 +50,10 @@
                     </div>
                 </div>
             </div>
-            <div class="shrink-0 px-2 flex justify-center items-center">
-                <img src="{{ $img('image/bangga_kencana_3d.jpg') }}" style="height: 240px; max-height: 240px;" class="object-contain drop-shadow-md rounded-2xl" alt="Ilustrasi Capaian">
+            <div class="shrink-0 flex justify-center items-center">
+                <div class="p-2 bg-gradient-to-b from-slate-50 to-slate-100/90 rounded-[22px] border border-slate-200/80 shadow-sm flex items-center justify-center">
+                    <img src="{{ $img('image/bangga_kencana_3d.jpg') }}" style="height: 230px; max-height: 230px;" class="object-contain rounded-[18px]" alt="Ilustrasi Capaian">
+                </div>
             </div>
         </div>
     </div>
@@ -69,7 +71,7 @@
                 ['name' => 'JARINGAN', 'color' => 'var(--cyan)', 'icon' => $img('image/capaian-program/jaringan.png'), 'data' => $d['cakupan_fasyankes']['jaringan'] ?? []],
                 ['name' => 'SWASTA', 'color' => 'var(--orange)', 'icon' => $img('image/capaian-program/swasta.png'), 'data' => $d['cakupan_fasyankes']['swasta'] ?? []],
                 ['name' => 'PMB SETARA', 'color' => 'var(--purple)', 'icon' => $img('image/capaian-program/pmb_setara.png'), 'data' => $d['cakupan_fasyankes']['pmb_setara'] ?? []],
-                ['name' => 'PMB JEJARING', 'color' => 'var(--red)', 'icon' => $img('image/capaian-program/pmb_jejaring.png'), 'data' => $d['cakupan_fasyankes']['pmb_jejaring'] ?? []]
+                ['name' => 'PMB JEJARING', 'color' => '#4F46E5', 'icon' => $img('image/capaian-program/pmb_jejaring.png'), 'data' => $d['cakupan_fasyankes']['pmb_jejaring'] ?? []]
             ];
         @endphp
         
@@ -319,7 +321,10 @@
                         </div>
                     </div>
                     <div class="mb-3 z-10">
-                        <div class="text-5xl sm:text-6xl font-black text-[var(--orange)] leading-none mb-2 export-fix-text">{{ number_format($d['kb_aktif']['pa_tradisional'] ?? 0, 0, ',', '.') }}<span class="text-xl sm:text-2xl text-slate-400 font-bold ml-1.5">Akseptor</span></div>
+                        <div class="flex items-baseline flex-wrap gap-2 mb-2 export-fix-text">
+                            <span class="text-4xl sm:text-5xl font-black text-[var(--orange)] leading-none">{{ number_format($d['kb_aktif']['pa_tradisional'] ?? 0, 0, ',', '.') }}</span>
+                            <span class="text-xs sm:text-sm font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200/70 whitespace-nowrap">Akseptor</span>
+                        </div>
                         <div class="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
                             <div class="h-full rounded-full bg-[var(--orange)]" style="width: 100%"></div>
                         </div>
@@ -405,8 +410,8 @@
     <!-- 4. FOOTER RESMI -->
     <div class="bg-[var(--navy)] text-white rounded-2xl mt-8 shadow-sm px-6 py-5 sm:px-8 sm:py-6 flex items-center justify-between z-10 relative">
         <!-- KIRI: Logo -->
-        <div class="flex-1 flex justify-start shrink-0">
-            <img src="{{ $img('image/logo-putih.png') }}" class="h-14 lg:h-18 object-contain drop-shadow-sm" alt="BKKBN Logo Putih">
+        <div class="flex-1 flex items-center justify-start shrink-0">
+            <img src="{{ $img('image/logo-putih.png') }}" class="h-16 lg:h-20 max-w-[280px] sm:max-w-[340px] object-contain drop-shadow-sm" alt="BKKBN Logo Putih">
         </div>
 
         <!-- TENGAH: Judul -->
