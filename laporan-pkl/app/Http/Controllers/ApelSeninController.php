@@ -10,12 +10,11 @@ class ApelSeninController extends Controller
 {
     public function index(Request $request, ApelSeninService $service)
     {
-        $cacheKey = 'apel_senin_data_gsheet';
+        $cacheKey = ApelSeninService::CACHE_KEY;
 
-        // Jika user memaksa sinkronisasi: hapus cache, fetch data baru, redirect ke URL bersih
+        // Jika user memaksa sinkronisasi: fetch data baru tanpa menghapus cache lama sebelum berhasil
         if ($request->has('_sync')) {
-            $service->clearCache();
-            $service->getAllData(); // fetch & simpan ke cache (blocking ~5-10s)
+            $service->refreshData();
 
             $params = $request->except(['_sync', 't']);
             return redirect()->route('apel-senin', $params);
@@ -91,14 +90,15 @@ class ApelSeninController extends Controller
             'totalSum'      => $totalSum,
             'totalToday'    => $totalToday,
             'timKerjaInfo'  => ApelSeninService::$timKerja,
+            'syncError'     => $service->getLastError(),
         ]);
     }
 
     public function teamDetail(string $team, Request $request, ApelSeninService $service)
     {
-        // Jika user memaksa sinkronisasi, hapus cache terlebih dahulu
+        // Jika user memaksa sinkronisasi, refresh data tanpa menghapus cache lama sebelum berhasil
         if ($request->has('_sync')) {
-            $service->clearCache();
+            $service->refreshData();
         }
 
         $decodedTeam  = urldecode($team);

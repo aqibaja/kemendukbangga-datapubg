@@ -9,6 +9,12 @@ use Carbon\Carbon;
 
 class ApelSeninService
 {
+    public const CACHE_KEY = 'apel_senin_data_gsheet';
+    public const LAST_ERROR_CACHE_KEY = 'apel_senin_last_error';
+    private const CACHE_TTL_SECONDS = 60 * 60 * 6; // 6 jam untuk data valid
+    private const EMPTY_CACHE_TTL_SECONDS = 60; // 60 detik saat kosong/gagal agar tidak infinite loop
+    private const ERROR_CACHE_TTL_SECONDS = 300; // 5 menit untuk menyimpan pesan error terakhir
+
     /**
      * Daftar Tim Kerja.
      * Slug = bagian akhir nama file foto di: public/image/foto-katim/timkerja-{slug}.jpeg
@@ -112,30 +118,48 @@ class ApelSeninService
     /**
      * Ambil semua data presensi dari Google Apps Script (dengan cache).
      */
-    public function getAllData(): array
+    public function getAllData(bool $forceRefresh = false): array
     {
         ini_set('memory_limit', '512M');
         ini_set('max_execution_time', 120);
         set_time_limit(120);
 
-        $cacheKey      = 'apel_senin_data_gsheet';
-        $cacheDuration = 60 * 60 * 6; // 6 jam (dalam detik)
-
-        if (Cache::has($cacheKey)) {
-            return Cache::get($cacheKey);
+        if (!$forceRefresh && Cache::has(self::CACHE_KEY)) {
+            return Cache::get(self::CACHE_KEY);
         }
 
-        $apiUrl = config('services.google_script.apel_senin');
-        $rows   = [];
+        $previousRows   = Cache::get(self::CACHE_KEY);
+        $apiUrl         = config('services.google_script.apel_senin');
+        $rows           = [];
+        $fetchSucceeded = false;
+        $errorMessage   = null;
 
-        if (!empty($apiUrl)) {
+        if (empty($apiUrl)) {
+            Log::error('ApelSenin: APEL_SENIN_SCRIPT_URL belum dikonfigurasi pada config/services.php atau .env.');
+            $errorMessage = 'URL Google Apps Script Apel Senin belum dikonfigurasi.';
+        } else {
             try {
-                $response = Http::withoutVerifying()->timeout(10)->get($apiUrl);
+                $response = Http::withoutVerifying()
+                    ->connectTimeout(15)
+                    ->timeout(60)
+                    ->get($apiUrl);
 
-                if ($response->successful()) {
+                if (!$response->successful()) {
+                    Log::error('ApelSenin: Gagal mengambil data dari Google Apps Script.', [
+                        'status' => $response->status(),
+                        'body'   => substr($response->body(), 0, 500),
+                    ]);
+                    $errorMessage = 'Gagal mengambil data dari Google Sheets (HTTP ' . $response->status() . ').';
+                } else {
                     $data = json_decode($response->body(), true);
 
-                    if (is_array($data) && count($data) > 0) {
+                    if (json_last_error() !== JSON_ERROR_NONE || !is_array($data)) {
+                        Log::error('ApelSenin: Format JSON tidak valid dari Google Apps Script.', [
+                            'json_error' => json_last_error_msg(),
+                            'body'       => substr($response->body(), 0, 500),
+                        ]);
+                        $errorMessage = 'Respons Google Apps Script bukan format JSON yang valid.';
+                    } else {
                         foreach ($data as $row) {
                             $namaRaw = trim($row['nama'] ?? $row['NAMA'] ?? '');
                             if (!$namaRaw) continue;
@@ -156,18 +180,55 @@ class ApelSeninService
                                 'keterangan'   => $row['keterangan'] ?? '',
                             ];
                         }
+
+                        $fetchSucceeded = true;
                     }
                 }
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 Log::error('ApelSenin Fetch Exception: ' . $e->getMessage());
+                $errorMessage = 'Koneksi ke Google Sheets gagal atau timeout.';
             }
         }
 
-        // Selalu simpan ke cache meskipun hasilnya kosong,
-        // agar halaman loading tidak looping terus-menerus
-        Cache::put($cacheKey, $rows, $cacheDuration);
+        if ($fetchSucceeded) {
+            Cache::forget(self::LAST_ERROR_CACHE_KEY);
 
-        return $rows;
+            if (count($rows) > 0) {
+                Cache::put(self::CACHE_KEY, $rows, self::CACHE_TTL_SECONDS);
+            } else {
+                Cache::put(self::CACHE_KEY, [], self::EMPTY_CACHE_TTL_SECONDS);
+            }
+
+            return $rows;
+        }
+
+        if ($errorMessage) {
+            Cache::put(self::LAST_ERROR_CACHE_KEY, $errorMessage, self::ERROR_CACHE_TTL_SECONDS);
+        }
+
+        if (is_array($previousRows) && count($previousRows) > 0) {
+            Cache::put(self::CACHE_KEY, $previousRows, self::CACHE_TTL_SECONDS);
+            return $previousRows;
+        }
+
+        Cache::put(self::CACHE_KEY, [], self::EMPTY_CACHE_TTL_SECONDS);
+        return [];
+    }
+
+    /**
+     * Paksa refresh data dari Google Apps Script tanpa menghapus cache lama sebelum berhasil.
+     */
+    public function refreshData(): array
+    {
+        return $this->getAllData(true);
+    }
+
+    /**
+     * Ambil pesan error sinkronisasi terakhir (jika ada).
+     */
+    public function getLastError(): ?string
+    {
+        return Cache::get(self::LAST_ERROR_CACHE_KEY);
     }
 
     /**
@@ -175,7 +236,8 @@ class ApelSeninService
      */
     public function clearCache(): void
     {
-        Cache::forget('apel_senin_data_gsheet');
+        Cache::forget(self::CACHE_KEY);
+        Cache::forget(self::LAST_ERROR_CACHE_KEY);
     }
 
     /**

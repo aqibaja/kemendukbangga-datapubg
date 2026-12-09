@@ -72,23 +72,30 @@ function doGet(e) {
 }
 
 /**
- * POST → Tulis / perbarui satu baris presensi pegawai.
+ * POST → Tambahkan satu baris presensi pegawai di paling bawah spreadsheet.
  * Dipakai oleh fitur lain (misal: QR presensi, form web, dsb).
  *
  * Body JSON yang diharapkan:
  * {
  *   "action":        "add_attendance",
+ *   "event_name":    "APEL SENIN ...",
  *   "employee_name": "NAMA PEGAWAI",
- *   "employee_unsur":"NAMA TIM KERJA",   ← dipakai sebagai nama kolom target
- *   "timestamp":     "2026-01-26T07:30:00" (ISO / string apapun yang bisa di-new Date())
+ *   "employee_unsur":"NAMA TIM KERJA",   ← dipakai sebagai kolom target
+ *   "timestamp":     "2026-01-26 07:30:00" (WIB / ISO string)
  * }
  *
  * Perilaku:
- *  1. Cari baris pegawai yang sudah ada → timpa Timestamp-nya saja.
- *  2. Jika pegawai belum ada sama sekali → tambah baris baru di bawah.
+ *  Selalu menambahkan baris baru di baris paling bawah sheet aktif
+ *  tanpa mencari atau menimpa data presensi lama.
  */
 function doPost(e) {
+  const lock = LockService.getScriptLock();
+  let hasLock = false;
+
   try {
+    lock.waitLock(30000);
+    hasLock = true;
+
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ss.getSheetByName(CONFIG.ACTIVE_SHEET_NAME) || ss.getActiveSheet();
 
@@ -99,100 +106,67 @@ function doPost(e) {
     }
 
     // ── Header ──────────────────────────────────────────────
-    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    const lastCol = Math.max(sheet.getLastColumn(), 1);
+    const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
 
     // Kolom Timestamp (1-based)
     const timestampIdx = headers.findIndex(h => h.toString().trim().toLowerCase() === 'timestamp');
-    const timeCol = timestampIdx !== -1 ? (timestampIdx + 1) : 1;
+    const timeCol = timestampIdx !== -1 ? (timestampIdx + 1) : (CONFIG.COL_TIMESTAMP + 1);
 
-    // Kolom nama peserta berdasarkan Tim Kerja dari TIM_KOLOM_MAP
-    let targetColIdx = -1;
-    const normUnsur = normalizeTeamName(data.employee_unsur);
-    for (const [timKey, colIdx] of Object.entries(CONFIG.TIM_KOLOM_MAP)) {
-      if (normalizeTeamName(timKey) === normUnsur) {
-        targetColIdx = colIdx;
-        break;
-      }
+    // Kolom Tim Kerja (0-based)
+    let timKerjaIdx = headers.findIndex(
+      h => h.toString().trim().toUpperCase() === 'SILAHKAN PILIH TIM KERJA'
+    );
+    if (timKerjaIdx === -1) {
+      timKerjaIdx = CONFIG.COL_TIM_KERJA;
     }
-    
-    // Fallback: cari di header
-    if (targetColIdx === -1) {
-      targetColIdx = headers.findIndex(
-        h => normalizeTeamName(h.toString()) === normUnsur
-      );
+
+    // Kolom nama peserta berdasarkan Tim Kerja
+    const targetColIdx = resolveTargetColumnIndex(data.employee_unsur, headers);
+
+    // Kolom Nama Sesi / Password / Keterangan (0-based)
+    let sesiIdx = headers.findIndex(h => {
+      const txt = h.toString().trim().toUpperCase();
+      return txt.includes('NAMA SESI') || txt.includes('PASSWORD') || txt.includes('KETERANGAN');
+    });
+    if (sesiIdx === -1 && CONFIG.COL_KETERANGAN >= 0) {
+      sesiIdx = CONFIG.COL_KETERANGAN;
     }
 
     // Format timestamp ke WIB
-    const dateObj = new Date(data.timestamp);
+    const dateObj = parseWibDate(data.timestamp);
     const formattedDate = Utilities.formatDate(dateObj, 'Asia/Jakarta', 'M/d/yyyy H:mm:ss');
 
-    // ── Cari baris pegawai yang sudah ada ───────────────────
-    if (targetColIdx !== -1) {
-      const nameCol = targetColIdx + 1;  // 1-based
-      const lastRow = sheet.getLastRow();
-      const nameVals = sheet.getRange(1, nameCol, lastRow, 1).getValues();
-      const timeVals = sheet.getRange(1, timeCol, lastRow, 1).getValues();
-
-      let foundRow = -1;
-      let latestMs = 0;
-
-      for (let i = 1; i < nameVals.length; i++) {   // mulai 1 → lewati header
-        if (nameVals[i][0].toString().trim().toUpperCase() !== data.employee_name.toString().trim().toUpperCase()) continue;
-
-        const raw = timeVals[i][0];
-        let ms = 0;
-        if (raw instanceof Date) {
-          ms = raw.getTime();
-        } else {
-          ms = new Date(raw.toString()).getTime();
-          if (isNaN(ms)) {
-            // format dd/MM/yyyy → parse manual
-            const parts = raw.toString().split(/[\s/:]+/);
-            if (parts.length >= 3) ms = new Date(parts[2], parts[1] - 1, parts[0]).getTime();
-          }
-        }
-
-        if (ms >= latestMs || latestMs === 0) { latestMs = ms; foundRow = i + 1; }
-      }
-
-      if (foundRow !== -1) {
-        // ─ Timpa Timestamp saja, data lain tidak disentuh ─
-        sheet.getRange(foundRow, timeCol).setValue(formattedDate);
-        
-        // Timpa juga kolom NAMA SESI / PASSWORD jika ada
-        const sesiIdx = headers.findIndex(h => {
-          const txt = h.toString().trim().toUpperCase();
-          return txt.includes('NAMA SESI') || txt.includes('PASSWORD');
-        });
-        if (sesiIdx !== -1) {
-          sheet.getRange(foundRow, sesiIdx + 1).setValue(data.event_name || "");
-        }
-        
-        return jsonResponse({ status: 'success', message: 'Updated existing latest row' });
-      }
-    }
-
-    // ── Pegawai belum ada → tambah baris baru ───────────────
-    const rowData = new Array(headers.length).fill('');
-    rowData[timeCol - 1] = formattedDate;
-
-    const timKerjaIdx = headers.findIndex(
-      h => h.toString().trim().toUpperCase() === 'SILAHKAN PILIH TIM KERJA'
+    // ── Selalu tambah baris baru di paling bawah ────────────
+    const rowLength = Math.max(
+      headers.length,
+      timeCol,
+      timKerjaIdx >= 0 ? timKerjaIdx + 1 : 0,
+      targetColIdx >= 0 ? targetColIdx + 1 : 0,
+      sesiIdx >= 0 ? sesiIdx + 1 : 0
     );
-    if (timKerjaIdx !== -1) rowData[timKerjaIdx] = data.employee_unsur;
-    if (targetColIdx !== -1) rowData[targetColIdx] = data.employee_name;
+    const rowData = new Array(rowLength).fill('');
 
-    const sesiIdx = headers.findIndex(h => {
-      const txt = h.toString().trim().toUpperCase();
-      return txt.includes('NAMA SESI') || txt.includes('PASSWORD');
-    });
-    if (sesiIdx !== -1) rowData[sesiIdx] = data.event_name || "";
+    rowData[timeCol - 1] = formattedDate;
+    if (timKerjaIdx >= 0) rowData[timKerjaIdx] = data.employee_unsur || '';
+    if (targetColIdx !== -1) rowData[targetColIdx] = data.employee_name || '';
+    if (sesiIdx >= 0) rowData[sesiIdx] = data.event_name || '';
 
     sheet.appendRow(rowData);
-    return jsonResponse({ status: 'success', message: 'Added new row' });
+    SpreadsheetApp.flush();
+
+    return jsonResponse({
+      status: 'success',
+      message: 'Added new row',
+      row: sheet.getLastRow(),
+    });
 
   } catch (err) {
     return jsonResponse({ status: 'error', message: err.message });
+  } finally {
+    if (hasLock) {
+      lock.releaseLock();
+    }
   }
 }
 
@@ -282,7 +256,62 @@ function getAllAttendanceData() {
 // HELPERS
 // =========================================================
 function normalizeTeamName(name) {
-  return String(name).trim().toUpperCase().replace(/\s+/g, ' ').replace(/[,.]+$/, '').trim();
+  return String(name || '').trim().toUpperCase().replace(/\s+/g, ' ').replace(/[,.]+$/, '').trim();
+}
+
+function resolveTargetColumnIndex(employeeUnsur, headers) {
+  const aliases = {
+    'PENGELOLAAN SUMBER DAYA MANUSIA, ORGANISASI, DAN HUKUM': 'PENGELOLAAN SDM, ORGANISASI, DAN HUKUM',
+    'HUKUM DAN KEPEGAWAIAN': 'PENGELOLAAN SDM, ORGANISASI, DAN HUKUM',
+    'PELATIHAN DAN PENGEMBANGAN KOMPETENSI': 'PENGELOLAAN SDM, ORGANISASI, DAN HUKUM',
+    'PERWAKILAN BKKBN PROVINSI ACEH': 'ATASAN PERWAKILAN KEMENDUKBANGGA / BKKBN PROVINSI ACEH',
+    'KELUARGA SEJAHTERA DAN PEMBANGUNAN KELUARGA': 'PEMBANGUNAN KELUARGA',
+    'UMUM, PELAYANAN PUBLIK DAN PENGELOLAAN BMN': 'UMUM, HUMAS, DAN PROTOKOL',
+    'HUBUNGAN MASYARAKAT DAN INFORMASI PUBLIK': 'UMUM, HUMAS, DAN PROTOKOL',
+    'PENGENDALIAN PENDUDUK DAN JAKSTRA': 'PENGELOLAAN KEPENDUDUKAN',
+    'PENGGERAKKAN DAN PERAN SERTA MASYARAKAT': 'PENGGERAKKAN MASYARAKAT DAN PENGELOLAAN LINI LAPANGAN',
+    'ZI WBK/WBBM DAN SPIP': 'PENGELOLAAN MANAJEMEN KINERJA',
+    'BINA KELUARGA BERENCANA DAN KESEHATAN REPRODUKSI': 'KELUARGA BERENCANA DAN KESEHATAN REPRODUKSI',
+    'PELAPORAN STATISTIK DAN PENGELOLAAN TIK': 'DATA DAN INFORMASI',
+  };
+
+  let normUnsur = normalizeTeamName(employeeUnsur);
+  if (aliases[normUnsur]) {
+    normUnsur = normalizeTeamName(aliases[normUnsur]);
+  }
+
+  for (const [timKey, colIdx] of Object.entries(CONFIG.TIM_KOLOM_MAP)) {
+    if (normalizeTeamName(timKey) === normUnsur) {
+      return colIdx;
+    }
+  }
+
+  // Fallback: cari di header
+  const rawNorm = normalizeTeamName(employeeUnsur);
+  return headers.findIndex(h => {
+    const hNorm = normalizeTeamName(h.toString());
+    return hNorm === normUnsur || hNorm === rawNorm;
+  });
+}
+
+function parseWibDate(rawTimestamp) {
+  if (!rawTimestamp) {
+    return new Date();
+  }
+
+  const str = String(rawTimestamp).trim();
+  // Format dari Laravel toDateTimeString(): "YYYY-MM-DD HH:mm:ss" atau "YYYY-MM-DD HH:mm"
+  const match = str.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)$/);
+  if (match) {
+    const timePart = match[2].length === 5 ? match[2] + ':00' : match[2];
+    const wibDate = new Date(match[1] + 'T' + timePart + '+07:00');
+    if (!isNaN(wibDate.getTime())) {
+      return wibDate;
+    }
+  }
+
+  const parsed = new Date(str);
+  return isNaN(parsed.getTime()) ? new Date() : parsed;
 }
 
 function jsonResponse(obj) {
@@ -310,9 +339,10 @@ function testPostData() {
     postData: {
       contents: JSON.stringify({
         action: 'add_attendance',
-        employee_name: 'WAHYU RIZKI, ST',
-        employee_unsur: 'PELAPORAN STATISTIK DAN PENGELOLAAN TIK',
-        timestamp: new Date().toISOString(),
+        event_name: 'TEST APEL SENIN',
+        employee_name: 'WAHYU RIZKY, ST',
+        employee_unsur: 'DATA DAN INFORMASI',
+        timestamp: '2026-12-09 07:30:00',
       })
     }
   };

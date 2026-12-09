@@ -202,6 +202,19 @@
                 <i class="fas fa-sync-alt mr-2 group-hover:rotate-180 transition-transform duration-500"></i> Sinkronisasi Data (Hapus Cache)
             </a>
         </div>
+
+        @if(!empty($syncError))
+            <div class="print:hidden flex items-start gap-3 text-amber-800 bg-amber-50 rounded-2xl p-4 border border-amber-200 shadow-sm">
+                <i class="fas fa-exclamation-triangle mt-0.5 text-amber-500"></i>
+                <div class="text-sm">
+                    <p class="font-bold">Sinkronisasi spreadsheet gagal: {{ $syncError }}</p>
+                    @if(!empty($apelDates))
+                        <p class="text-xs text-amber-700 mt-1">Dashboard saat ini masih menampilkan data cache terakhir. Silakan klik Sinkronisasi Data beberapa saat lagi.</p>
+                    @endif
+                </div>
+            </div>
+        @endif
+
         {{-- ===== FILTER TANGGAL APEL ===== --}}
         <div class="bg-white/90 backdrop-blur-md rounded-2xl shadow-xl shadow-gray-200/50 p-6 border border-gray-100 relative z-30">
             <form action="{{ route('apel-senin') }}" method="GET" id="dateForm">
