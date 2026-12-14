@@ -56,7 +56,7 @@
         @endif
 
         <!-- CONTENT -->
-        <main class="flex-1 overflow-auto {{ request()->has('embed') ? 'p-0 sm:p-0' : 'p-4 sm:p-8' }} bg-gradient-to-br">
+        <main class="flex-1 overflow-x-clip {{ request()->has('embed') ? 'p-0 sm:p-0' : 'p-4 sm:p-8' }} bg-gradient-to-br">
             {{ $slot }}
         </main>
 

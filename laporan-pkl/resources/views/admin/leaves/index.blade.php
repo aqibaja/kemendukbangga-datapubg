@@ -3,11 +3,42 @@
 
     <div class="w-full px-3 sm:px-4 lg:px-6 py-4 sm:py-6" x-data="{ openModal: false }">
         
-        <div class="flex justify-between items-center mb-6">
-            <h2 class="text-2xl font-bold text-gray-800">Manajemen Izin & Sakit Apel</h2>
-            <button @click="openModal = true" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium transition-colors flex items-center gap-2">
-                <i class="fa-solid fa-plus"></i> Tambah Data
-            </button>
+        <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-6">
+            <div>
+                <h2 class="text-2xl font-bold text-gray-800">Manajemen Izin & Sakit Apel</h2>
+                <p class="text-xs text-gray-500 mt-1">Bagikan link form publik hanya kepada Ketua Tim untuk input keterangan izin/sakit.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2"
+                 x-data="{
+                     copied: false,
+                     formUrl: '{{ route('public.leaves.create') }}',
+                     copyLink() {
+                         if (navigator.clipboard && window.isSecureContext) {
+                             navigator.clipboard.writeText(this.formUrl).then(() => {
+                                 this.copied = true;
+                                 setTimeout(() => this.copied = false, 2000);
+                             }).catch(() => {
+                                 window.prompt('Salin link form izin/sakit:', this.formUrl);
+                             });
+                         } else {
+                             window.prompt('Salin link form izin/sakit:', this.formUrl);
+                         }
+                     }
+                 }">
+                <button type="button" @click="copyLink()"
+                        class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3.5 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2">
+                    <i class="fa-solid" :class="copied ? 'fa-check' : 'fa-copy'"></i>
+                    <span x-text="copied ? 'Tersalin!' : 'Salin Link Form'">Salin Link Form</span>
+                </button>
+                <a href="{{ route('public.leaves.create') }}" target="_blank" rel="noopener noreferrer"
+                   class="bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-3.5 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2">
+                    <i class="fa-solid fa-arrow-up-right-from-square text-xs"></i>
+                    <span>Buka Form Publik</span>
+                </a>
+                <button @click="openModal = true" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2">
+                    <i class="fa-solid fa-plus"></i> Tambah Data
+                </button>
+            </div>
         </div>
 
         @if(session('success'))

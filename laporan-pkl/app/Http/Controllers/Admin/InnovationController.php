@@ -44,6 +44,8 @@ class InnovationController extends Controller
             'is_active'   => $request->has('is_active') ? (bool) $request->is_active : true,
         ]);
 
+        \Illuminate\Support\Facades\Cache::forget('navbar_active_innovations');
+
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
@@ -82,6 +84,8 @@ class InnovationController extends Controller
             'is_active'   => $request->has('is_active') ? (bool) $request->is_active : false,
         ]);
 
+        \Illuminate\Support\Facades\Cache::forget('navbar_active_innovations');
+
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
@@ -103,6 +107,8 @@ class InnovationController extends Controller
         $innovation = Innovation::findOrFail($id);
         $innovation->delete();
 
+        \Illuminate\Support\Facades\Cache::forget('navbar_active_innovations');
+
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
@@ -123,6 +129,8 @@ class InnovationController extends Controller
         $innovation = Innovation::findOrFail($id);
         $innovation->is_active = !$innovation->is_active;
         $innovation->save();
+
+        \Illuminate\Support\Facades\Cache::forget('navbar_active_innovations');
 
         return response()->json([
             'success'   => true,

@@ -73,6 +73,8 @@ class UserController extends Controller
         $link->url = $request->url;
         $link->save();
 
+        \Illuminate\Support\Facades\Cache::forget('navbar_presentation_links');
+
         return response()->json(['success' => true, 'message' => 'Link berhasil diupdate']);
     }
 }

@@ -34,6 +34,7 @@ use App\Http\Controllers\Admin\InnovationController;
 use App\Http\Controllers\VotingController;
 use App\Http\Controllers\Admin\VotingAdminController;
 use App\Http\Controllers\Admin\PkbEmployeeController;
+use App\Http\Controllers\SppdController;
 Route::get('/', function (Request $request) {
     $dashboardPages = DashboardPage::withCount('views')->get();
     
@@ -249,6 +250,33 @@ Route::middleware(['auth'])->group(function () {
     Route::put('/admin/pkb-employees/{id}', [PkbEmployeeController::class, 'update'])->name('admin.pkb.update');
     Route::delete('/admin/pkb-employees/{id}', [PkbEmployeeController::class, 'destroy'])->name('admin.pkb.destroy');
 });
+
+// SPPD (Surat Perintah Perjalanan Dinas — ekstrak Surat Tugas & cetak dokumen PDF)
+Route::get('/sppd', [SppdController::class, 'index'])->name('sppd.index');
+Route::post('/sppd/ekstrak', [SppdController::class, 'extract'])
+    ->middleware('throttle:30,1')
+    ->name('sppd.ekstrak');
+Route::post('/sppd/pdf/spd', [SppdController::class, 'downloadSpdPdf'])
+    ->middleware('throttle:30,1')
+    ->name('sppd.pdf.spd');
+Route::post('/sppd/pdf/spd-belakang/kosong', [SppdController::class, 'downloadSpdBelakangKosongPdf'])
+    ->middleware('throttle:30,1')
+    ->name('sppd.pdf.spd-belakang-kosong');
+Route::post('/sppd/pdf/spd-belakang/isi', [SppdController::class, 'downloadSpdBelakangIsiPdf'])
+    ->middleware('throttle:30,1')
+    ->name('sppd.pdf.spd-belakang-isi');
+Route::post('/sppd/pdf/rincian-pembayaran', [SppdController::class, 'downloadRincianPembayaranPdf'])
+    ->middleware('throttle:30,1')
+    ->name('sppd.pdf.rincian-pembayaran');
+Route::post('/sppd/pdf/kwitansi', [SppdController::class, 'downloadKwitansiPdf'])
+    ->middleware('throttle:30,1')
+    ->name('sppd.pdf.kwitansi');
+
+// Redirect / alias kompatibilitas dari URL lama
+Route::redirect('/surat-tugas/baca', '/sppd', 301)->name('surat-tugas.baca');
+Route::post('/surat-tugas/ekstrak', [SppdController::class, 'extract'])
+    ->middleware('throttle:30,1')
+    ->name('surat-tugas.ekstrak');
 
 // Presensi Publik (Scan QR)
 Route::get('/qr-absen', [QrAttendanceController::class, 'scan'])->name('qr_attendance.scan');

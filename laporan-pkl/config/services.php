@@ -41,4 +41,17 @@ return [
         'voting_asn_keren' => env('VOTING_ASN_KEREN_SCRIPT_URL'),
     ],
 
+    // Pembacaan Surat Tugas dengan AI (OpenRouter gratis, auto-fallback antar model)
+    'openrouter' => [
+        'key' => env('OPENROUTER_API_KEY'),
+        'models' => array_values(array_filter(array_map('trim', explode(',', (string) env(
+            'OPENROUTER_MODELS',
+            'nvidia/nemotron-3.5-super-vl:free,google/gemma-4-31b-it:free,nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,particle-ai/particle-1:free,google/gemma-4-26b-a4b-it:free'
+        ))))),
+        'text_models' => array_values(array_filter(array_map('trim', explode(',', (string) env(
+            'OPENROUTER_TEXT_MODELS',
+            'nvidia/nemotron-3.5-super-vl:free,nvidia/nemotron-3.5-lightning:free,nvidia/nemotron-3-ultra-550b-a55b:free'
+        ))))),
+    ],
+
 ];
