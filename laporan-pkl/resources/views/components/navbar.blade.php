@@ -16,8 +16,8 @@
 
     $isAdmin = auth()->check() && auth()->user()->id_role == 1;
 
-    $isDataActive = request()->is('datas', 'data/*', 'laporan-capaian*', 'update-k0-sppg');
-    $isLayananActive = request()->is('zoomdesk', 'sppd*', 'surat-tugas*');
+    $isDataActive = request()->is('datas', 'data/*', 'laporan-capaian*', 'update-k0-sppg', 'update-skp-desa*');
+    $isLayananActive = request()->is('zoomdesk');
     $isTentangActive = request()->is('about', 'contact');
 
     $dataSubmenus = [
@@ -42,6 +42,13 @@
             'title' => 'Update K0 SPPG',
             'desc' => 'Pemutakhiran data K0 SPPG',
         ],
+        [
+            'url' => '/update-skp-desa',
+            'active' => request()->is('update-skp-desa*'),
+            'icon' => 'fa-solid fa-table-cells',
+            'title' => 'Update SKP Desa',
+            'desc' => 'Edit indikator SKP per desa di Spreadsheet',
+        ],
     ];
 
     $layananSubmenus = [
@@ -51,13 +58,6 @@
             'icon' => 'fa-solid fa-desktop',
             'title' => 'Zoom Desk',
             'desc' => 'Jadwal & ruang rapat Zoom',
-        ],
-        [
-            'url' => '/sppd',
-            'active' => request()->is('sppd*', 'surat-tugas*'),
-            'icon' => 'fa-solid fa-file-signature',
-            'title' => 'SPPD',
-            'desc' => 'Buat dokumen SPPD dari surat tugas',
         ],
     ];
 
@@ -439,16 +439,6 @@
                     <span class="truncate">Presensi Zoom</span>
                 </a>
             </div>
-
-            {{-- AKSES CEPAT SPPD MOBILE --}}
-            <a href="/sppd"
-               class="flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl text-sm font-bold transition {{ request()->is('sppd*', 'surat-tugas*') ? 'bg-sky-600 text-white shadow-sm' : 'bg-sky-50 border border-sky-200 text-sky-900 hover:bg-sky-100' }}">
-                <span class="flex items-center gap-3">
-                    <i class="fa-solid fa-file-signature w-5 text-center {{ request()->is('sppd*', 'surat-tugas*') ? 'text-white' : 'text-sky-600' }}"></i>
-                    <span>Buat Dokumen SPPD</span>
-                </span>
-                <i class="fa-solid fa-chevron-right text-xs opacity-70"></i>
-            </a>
 
             {{-- BERANDA --}}
             <a href="/"

@@ -35,6 +35,13 @@ use App\Http\Controllers\VotingController;
 use App\Http\Controllers\Admin\VotingAdminController;
 use App\Http\Controllers\Admin\PkbEmployeeController;
 use App\Http\Controllers\SppdController;
+use App\Http\Controllers\SkpDesaController;
+
+Route::get('/update-skp-desa', [SkpDesaController::class, 'index'])->name('skp-desa.index');
+Route::get('/update-skp-desa/regions', [SkpDesaController::class, 'regions'])->name('skp-desa.regions');
+Route::get('/update-skp-desa/row', [SkpDesaController::class, 'row'])->name('skp-desa.row');
+Route::post('/update-skp-desa/row', [SkpDesaController::class, 'updateRow'])->name('skp-desa.update');
+
 Route::get('/', function (Request $request) {
     $dashboardPages = DashboardPage::withCount('views')->get();
     

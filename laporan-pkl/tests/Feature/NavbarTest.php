@@ -41,22 +41,23 @@ class NavbarTest extends TestCase
         $response->assertSee('Inovasi');
         $response->assertSee('Tentang');
 
-        // Submenu publik (izin-sakit tidak boleh tampil di navbar publik)
+        // Submenu publik (izin-sakit & sppd disembunyikan dari navbar publik)
         $response->assertSee('href="/datas"', false);
         $response->assertSee('href="/laporan-capaian"', false);
         $response->assertSee('href="/update-k0-sppg"', false);
+        $response->assertSee('href="/update-skp-desa"', false);
+        $response->assertSee('Update SKP Desa');
         $response->assertSee('href="/zoomdesk"', false);
-        $response->assertSee('href="/sppd"', false);
-        $response->assertSee('SPPD');
+        $response->assertDontSee('href="/sppd"', false);
+        $response->assertDontSee('Buat Dokumen SPPD');
         $response->assertDontSee('href="/izin-sakit"', false);
         $response->assertDontSee('Izin & Sakit Apel', false);
         $response->assertSee('href="/about"', false);
         $response->assertSee('href="/contact"', false);
 
-        // 2 tombol presensi 1-klik + Login + shortcut SPPD mobile
+        // 2 tombol presensi 1-klik + Login
         $response->assertSee('Apel Senin');
         $response->assertSee('Zoom');
-        $response->assertSee('Buat Dokumen SPPD');
         $response->assertSee('href="/login"', false);
         $response->assertSee('Masuk');
         $response->assertSee('Masuk / Login');

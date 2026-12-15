@@ -39,6 +39,7 @@ return [
         'qr_attendance' => env('QR_ATTENDANCE_SCRIPT_URL'),
         'apel_senin' => env('APEL_SENIN_SCRIPT_URL'),
         'voting_asn_keren' => env('VOTING_ASN_KEREN_SCRIPT_URL'),
+        'skp_desa' => env('SKP_DESA_SCRIPT_URL'),
     ],
 
     // Pembacaan Surat Tugas dengan AI (OpenRouter gratis, auto-fallback antar model)
