@@ -139,31 +139,62 @@ class SkpDesaService
             throw new \InvalidArgumentException('Minimal harus ada 1 perubahan kolom yang dikirim.');
         }
 
-        $response = Http::timeout(30)
-            ->acceptJson()
-            ->asJson()
-            ->post($url, [
-                'action' => 'updateRow',
-                'rowIndex' => $rowIndex,
-                'kabupaten' => trim($kabupaten),
-                'kecamatan' => trim($kecamatan),
-                'desa' => trim($desa),
-                'updates' => $cleanUpdates,
-            ]);
+        $payload = [
+            'action' => 'updateRow',
+            'rowIndex' => $rowIndex,
+            'kabupaten' => trim($kabupaten),
+            'kecamatan' => trim($kecamatan),
+            'desa' => trim($desa),
+            'updates' => $cleanUpdates,
+        ];
 
-        if (!$response->ok()) {
-            throw new \RuntimeException('Gagal menyimpan ke Google Spreadsheet (HTTP ' . $response->status() . ').');
-        }
+        $maxAttempts = 3;
+        $json = null;
 
-        $json = $response->json();
-        if (!is_array($json) || !($json['success'] ?? false)) {
-            $err = is_array($json) ? ($json['error'] ?? 'Gagal memperbarui Spreadsheet.') : 'Respons Apps Script tidak valid.';
-            throw new \RuntimeException((string) $err);
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            $response = Http::timeout(45)
+                ->acceptJson()
+                ->asJson()
+                ->post($url, $payload);
+
+            if (!$response->ok()) {
+                throw new \RuntimeException('Gagal menyimpan ke Google Spreadsheet (HTTP ' . $response->status() . ').');
+            }
+
+            $json = $response->json();
+            if (is_array($json) && ($json['success'] ?? false)) {
+                break;
+            }
+
+            $err = is_array($json) ? (string) ($json['error'] ?? 'Gagal memperbarui Spreadsheet.') : 'Respons Apps Script tidak valid.';
+            $isLockBusy = is_array($json) && $this->isLockBusyError($json, $err);
+
+            if ($isLockBusy && $attempt < $maxAttempts) {
+                if (!app()->runningUnitTests()) {
+                    usleep($attempt * 1200000);
+                }
+                continue;
+            }
+
+            if ($isLockBusy) {
+                throw new \RuntimeException('Antrean simpan ke Google Spreadsheet sedang padat karena banyak petugas menyimpan bersamaan. Data Anda di layar tetap aman — silakan klik Simpan Perubahan lagi dalam beberapa detik.');
+            }
+
+            throw new \RuntimeException($err);
         }
 
         Cache::forget(self::REGIONS_CACHE_KEY);
 
         return $json;
+    }
+
+    private function isLockBusyError(array $json, string $errorMessage): bool
+    {
+        if (strtoupper((string) ($json['code'] ?? '')) === 'LOCK_BUSY') {
+            return true;
+        }
+
+        return preg_match('/penguncian|lock|sibuk|antrean/i', $errorMessage) === 1;
     }
 
     private function requireUrl(): string

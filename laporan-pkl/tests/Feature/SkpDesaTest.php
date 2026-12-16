@@ -54,9 +54,11 @@ class SkpDesaTest extends TestCase
         $response->assertOk();
         $response->assertSee('Sudah Update');
         $response->assertSee('Belum Update');
+        $response->assertSee('Kec. Belum Update');
         $response->assertSee('Detail Status Update Desa');
         $response->assertSee("openStatusModal('updated')", false);
         $response->assertSee("openStatusModal('not_updated')", false);
+        $response->assertSee("openStatusModal('kecamatan_not_updated')", false);
     }
 
     public function test_skp_desa_regions_endpoint_fetches_and_caches_regions_and_supports_refresh(): void
@@ -266,5 +268,43 @@ class SkpDesaTest extends TestCase
         }
 
         Http::assertNothingSent();
+    }
+
+    public function test_skp_desa_update_row_automatically_retries_when_apps_script_lock_is_busy(): void
+    {
+        $scriptUrl = 'https://script.google.com/macros/s/dummy-skp-desa/exec';
+        Config::set('services.google_script.skp_desa', $scriptUrl);
+
+        Http::fake([
+            $scriptUrl => Http::sequence()
+                ->push([
+                    'success' => false,
+                    'code' => 'LOCK_BUSY',
+                    'error' => 'Batas waktu penguncian habis: proses lain menahan kunci terlalu lama.',
+                ], 200)
+                ->push([
+                    'success' => true,
+                    'rowIndex' => 2,
+                    'updatedCount' => 1,
+                    'isUpdated' => true,
+                    'columns' => [],
+                ], 200),
+        ]);
+
+        $response = $this->postJson('/update-skp-desa/row', [
+            'rowIndex' => 2,
+            'kabupaten' => 'ACEH SELATAN',
+            'kecamatan' => 'BAKONGAN',
+            'desa' => 'KEUDE BAKONGAN',
+            'updates' => [
+                '11' => '300',
+            ],
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('updatedCount', 1);
+
+        Http::assertSentCount(2);
     }
 }

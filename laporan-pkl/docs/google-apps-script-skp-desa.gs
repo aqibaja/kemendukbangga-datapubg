@@ -274,7 +274,7 @@ function groupContiguousRanges_(rowIndices) {
   return groups;
 }
 
-function evaluateKecamatanValidation_(sheet, lastRow, lastCol, meta, currentRowIndex, kabupaten, kecamatan, targetsMap, onlyCols) {
+function evaluateKecamatanValidation_(sheet, lastRow, lastCol, meta, currentRowIndex, kabupaten, kecamatan, targetsMap, onlyCols, precomputedRowIndices, overrideCurrentRowMap) {
   if (!targetsMap) {
     return {};
   }
@@ -286,7 +286,9 @@ function evaluateKecamatanValidation_(sheet, lastRow, lastCol, meta, currentRowI
     return {};
   }
 
-  const rowIndices = getKecamatanRowIndices_(sheet, lastRow, meta, kabupaten, kecamatan);
+  const rowIndices = (Array.isArray(precomputedRowIndices) && precomputedRowIndices.length > 0)
+    ? precomputedRowIndices
+    : getKecamatanRowIndices_(sheet, lastRow, meta, kabupaten, kecamatan);
   if (rowIndices.length === 0) {
     return {};
   }
@@ -307,7 +309,10 @@ function evaluateKecamatanValidation_(sheet, lastRow, lastCol, meta, currentRowI
       const rowData = vals[r];
       targetColKeys.forEach(function (k) {
         const ci = parseInt(k, 10);
-        const num = parseNumericValue_(rowData[ci - 1]);
+        const hasOverride = actualRow === currentRowIndex
+          && overrideCurrentRowMap
+          && Object.prototype.hasOwnProperty.call(overrideCurrentRowMap, k);
+        const num = parseNumericValue_(hasOverride ? overrideCurrentRowMap[k] : rowData[ci - 1]);
         totals[k] += num;
         if (actualRow === currentRowIndex) {
           currentRowValues[k] = num;
@@ -455,10 +460,13 @@ function doGet(e) {
   }
 }
 
-function buildRowResponse_(sheet, rowIndex, lastCol) {
+function buildRowResponse_(sheet, rowIndex, lastCol, precomputed) {
+  precomputed = precomputed || {};
   const lastRow = sheet.getLastRow();
-  const headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0];
-  const meta = detectColumns_(headers);
+  const headers = (Array.isArray(precomputed.headers) && precomputed.headers.length === lastCol)
+    ? precomputed.headers
+    : sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0];
+  const meta = precomputed.meta || detectColumns_(headers);
   const rowRange = sheet.getRange(rowIndex, 1, 1, lastCol);
   const rowVals = rowRange.getDisplayValues()[0];
   const rowBgs = rowRange.getBackgrounds()[0];
@@ -470,7 +478,9 @@ function buildRowResponse_(sheet, rowIndex, lastCol) {
 
   const kabupatenVal = getVal(meta.kabupatenCol);
   const kecamatanVal = getVal(meta.kecamatanCol);
-  const targetsMap = getValidationTargetsForKecamatan_(headers, kabupatenVal, kecamatanVal);
+  const targetsMap = precomputed.targetsMap !== undefined
+    ? precomputed.targetsMap
+    : getValidationTargetsForKecamatan_(headers, kabupatenVal, kecamatanVal);
   const validationMap = evaluateKecamatanValidation_(
     sheet,
     lastRow,
@@ -480,6 +490,8 @@ function buildRowResponse_(sheet, rowIndex, lastCol) {
     kabupatenVal,
     kecamatanVal,
     targetsMap,
+    null,
+    precomputed.kecRowIndices || null,
     null
   );
 
@@ -530,9 +542,8 @@ function buildRowResponse_(sheet, rowIndex, lastCol) {
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
+  let lockAcquired = false;
   try {
-    lock.waitLock(15000);
-
     const raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
     const payload = JSON.parse(raw);
     const action = String(payload.action || '').trim();
@@ -544,21 +555,47 @@ function doPost(e) {
       });
     }
 
-    const sheet = getTargetSheet_();
-    const lastRow = sheet.getLastRow();
-    const lastCol = sheet.getLastColumn();
     const rowIndex = parseInt(payload.rowIndex, 10);
+    const sheet = getTargetSheet_();
+    const initialLastRow = sheet.getLastRow();
+    const initialLastCol = sheet.getLastColumn();
 
-    if (!rowIndex || rowIndex < 2 || rowIndex > lastRow) {
+    if (!rowIndex || rowIndex < 2 || rowIndex > initialLastRow) {
       return jsonOutput_({
         success: false,
         error: 'Nomor baris tidak valid atau tidak ditemukan di Spreadsheet.',
       });
     }
 
-    const headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0];
-    const meta = detectColumns_(headers);
-    const rowVals = sheet.getRange(rowIndex, 1, 1, lastCol).getDisplayValues()[0];
+    /* Baca metadata & target kecamatan sebelum lock agar durasi penguncian sesingkat mungkin */
+    let headers = sheet.getRange(1, 1, 1, initialLastCol).getDisplayValues()[0];
+    let meta = detectColumns_(headers);
+    const targetsMap = getValidationTargetsForKecamatan_(headers, payload.kabupaten, payload.kecamatan);
+
+    lockAcquired = lock.tryLock(28000);
+    if (!lockAcquired) {
+      return jsonOutput_({
+        success: false,
+        code: 'LOCK_BUSY',
+        error: 'Antrean simpan ke Google Spreadsheet sedang padat karena banyak petugas menyimpan bersamaan. Silakan klik Simpan Perubahan lagi dalam beberapa detik.',
+      });
+    }
+
+    const currentLastRow = sheet.getLastRow();
+    const currentLastCol = sheet.getLastColumn();
+    if (rowIndex > currentLastRow) {
+      return jsonOutput_({
+        success: false,
+        error: 'Nomor baris tidak valid atau tidak ditemukan di Spreadsheet.',
+      });
+    }
+
+    if (currentLastCol !== headers.length) {
+      headers = sheet.getRange(1, 1, 1, currentLastCol).getDisplayValues()[0];
+      meta = detectColumns_(headers);
+    }
+
+    const rowVals = sheet.getRange(rowIndex, 1, 1, currentLastCol).getDisplayValues()[0];
 
     const getIdentityVal = function (colIndex) {
       if (!colIndex || colIndex > rowVals.length) return '';
@@ -581,10 +618,11 @@ function doPost(e) {
     let updatedCount = 0;
     let pkbUpdated = false;
     const changedCols = [];
+    const writtenValuesMap = {};
 
     Object.keys(updates).forEach(function (key) {
       const colIndex = parseInt(key, 10);
-      if (!colIndex || colIndex < 1 || colIndex > lastCol || meta.lockedCols.indexOf(colIndex) !== -1) {
+      if (!colIndex || colIndex < 1 || colIndex > currentLastCol || meta.lockedCols.indexOf(colIndex) !== -1) {
         return;
       }
 
@@ -604,6 +642,7 @@ function doPost(e) {
         pkbUpdated = true;
       }
       changedCols.push(colIndex);
+      writtenValuesMap[String(colIndex)] = rawVal;
       updatedCount++;
     });
 
@@ -614,28 +653,28 @@ function doPost(e) {
       });
     }
 
-    SpreadsheetApp.flush();
-
-    const targetsMap = getValidationTargetsForKecamatan_(headers, payload.kabupaten, payload.kecamatan);
     const validatedChangedCols = targetsMap
       ? changedCols.filter(function (c) { return Object.prototype.hasOwnProperty.call(targetsMap, String(c)); })
       : [];
     const validationResults = [];
     const statusByCol = {};
+    let kecRowIndices = null;
 
     if (validatedChangedCols.length > 0) {
-      const kecRowIndices = getKecamatanRowIndices_(sheet, lastRow, meta, payload.kabupaten, payload.kecamatan);
+      kecRowIndices = getKecamatanRowIndices_(sheet, currentLastRow, meta, payload.kabupaten, payload.kecamatan);
       const rowGroups = groupContiguousRanges_(kecRowIndices);
       const evalMap = evaluateKecamatanValidation_(
         sheet,
-        lastRow,
-        lastCol,
+        currentLastRow,
+        currentLastCol,
         meta,
         rowIndex,
         payload.kabupaten,
         payload.kecamatan,
         targetsMap,
-        validatedChangedCols
+        validatedChangedCols,
+        kecRowIndices,
+        writtenValuesMap
       );
 
       validatedChangedCols.forEach(function (ci) {
@@ -672,9 +711,20 @@ function doPost(e) {
     ketCell.setBackground('#e0f2fe');
 
     SpreadsheetApp.flush();
-
     const freshLastCol = sheet.getLastColumn();
-    const fresh = buildRowResponse_(sheet, rowIndex, freshLastCol);
+
+    /* Lepas lock segera setelah selesai menulis agar petugas lain tidak menunggu lama */
+    if (lockAcquired) {
+      lock.releaseLock();
+      lockAcquired = false;
+    }
+
+    const fresh = buildRowResponse_(sheet, rowIndex, freshLastCol, {
+      headers: freshLastCol === headers.length ? headers : null,
+      meta: freshLastCol === headers.length ? meta : null,
+      targetsMap: targetsMap,
+      kecRowIndices: kecRowIndices,
+    });
     fresh.success = true;
     fresh.updatedCount = updatedCount;
     fresh.pkbUpdated = pkbUpdated;
@@ -688,8 +738,10 @@ function doPost(e) {
       error: err && err.message ? err.message : String(err),
     });
   } finally {
-    try {
-      lock.releaseLock();
-    } catch (ignore) {}
+    if (lockAcquired) {
+      try {
+        lock.releaseLock();
+      } catch (ignore) {}
+    }
   }
 }

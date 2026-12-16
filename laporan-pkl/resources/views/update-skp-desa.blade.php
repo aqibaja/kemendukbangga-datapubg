@@ -63,6 +63,7 @@
                 statusModalSearch: '',
                 statusModalKabupaten: '',
                 statusModalLimit: 100,
+                statusModalKecFilter: 'zero',
 
                 init() {
                     if (this.isConfigured) {
@@ -113,6 +114,93 @@
                 get updateProgressPercent() {
                     if (this.totalDesaCount <= 0) return 0;
                     return Math.min(100, Math.round((this.updatedDesaCount / this.totalDesaCount) * 1000) / 10);
+                },
+
+                get kecamatanStatusList() {
+                    const map = new Map();
+                    for (const r of this.regions) {
+                        if (!r.kabupaten && !r.kecamatan) continue;
+                        const key = (r.kabupaten || '') + '||' + (r.kecamatan || '');
+                        const entry = map.get(key) || {
+                            key: key,
+                            kabupaten: r.kabupaten || '',
+                            kecamatan: r.kecamatan || '',
+                            kodeKecamatan: r.kodeKecamatan || '',
+                            totalDesa: 0,
+                            updatedDesa: 0,
+                            notUpdatedDesa: 0,
+                            progressPercent: 0,
+                        };
+                        if (!entry.kodeKecamatan && r.kodeKecamatan) {
+                            entry.kodeKecamatan = r.kodeKecamatan;
+                        }
+                        entry.totalDesa++;
+                        if (r.isUpdated) {
+                            entry.updatedDesa++;
+                        }
+                        map.set(key, entry);
+                    }
+                    const list = Array.from(map.values());
+                    for (const entry of list) {
+                        entry.notUpdatedDesa = Math.max(0, entry.totalDesa - entry.updatedDesa);
+                        entry.progressPercent = entry.totalDesa > 0
+                            ? Math.min(100, Math.round((entry.updatedDesa / entry.totalDesa) * 1000) / 10)
+                            : 0;
+                    }
+                    return list;
+                },
+
+                get totalKecamatanCount() {
+                    return this.kecamatanStatusList.length > 0
+                        ? this.kecamatanStatusList.length
+                        : Number(this.summary.totalKecamatan || 0);
+                },
+
+                get zeroUpdatedKecamatanCount() {
+                    return this.kecamatanStatusList.filter(k => k.updatedDesa === 0).length;
+                },
+
+                get partialUpdatedKecamatanCount() {
+                    return this.kecamatanStatusList.filter(k => k.updatedDesa > 0 && k.notUpdatedDesa > 0).length;
+                },
+
+                get incompleteKecamatanCount() {
+                    return this.kecamatanStatusList.filter(k => k.notUpdatedDesa > 0).length;
+                },
+
+                get completedKecamatanCount() {
+                    return this.kecamatanStatusList.filter(k => k.totalDesa > 0 && k.notUpdatedDesa === 0).length;
+                },
+
+                get filteredStatusModalKecamatanList() {
+                    const q = String(this.statusModalSearch || '').trim().toLowerCase();
+                    return this.kecamatanStatusList.filter(k => {
+                        if (this.statusModalKecFilter === 'zero' && k.updatedDesa !== 0) {
+                            return false;
+                        }
+                        if (this.statusModalKecFilter === 'partial' && !(k.updatedDesa > 0 && k.notUpdatedDesa > 0)) {
+                            return false;
+                        }
+                        if (this.statusModalKecFilter === 'incomplete' && !(k.notUpdatedDesa > 0)) {
+                            return false;
+                        }
+                        if (this.statusModalKecFilter === 'completed' && !(k.totalDesa > 0 && k.notUpdatedDesa === 0)) {
+                            return false;
+                        }
+                        if (this.statusModalKabupaten && k.kabupaten !== this.statusModalKabupaten) {
+                            return false;
+                        }
+                        if (!q) return true;
+                        return (
+                            String(k.kecamatan || '').toLowerCase().includes(q)
+                            || String(k.kodeKecamatan || '').toLowerCase().includes(q)
+                            || String(k.kabupaten || '').toLowerCase().includes(q)
+                        );
+                    });
+                },
+
+                get visibleStatusModalKecamatanList() {
+                    return this.filteredStatusModalKecamatanList.slice(0, this.statusModalLimit);
                 },
 
                 get modalKabupatenOptions() {
@@ -399,9 +487,9 @@
                         return 'Contoh isian: 40 JP, 44 JP, atau klik "Tidak Ada".';
                     }
                     if (h.includes('%') || h.includes('persentase') || h.includes('mcpr') || h.includes('unmet need') || h.includes('elsimil') || h.includes('momentum')) {
-                        return 'Format persentase atau angka target (misal: 61.9%, 0.75, 100%, atau klik "Tidak Ada").';
+                        return 'Format persentase atau angka target (misal: 1, 61.9%, 0.75, 100%, atau klik "Tidak Ada").';
                     }
-                    return '';
+                    return 'Format persentase atau angka target (misal: 1, 61.9%, 0.75, 100%, atau klik "Tidak Ada").';
                 },
 
                 get identityColumns() {
@@ -731,9 +819,11 @@
                 },
 
                 openStatusModal(tab = 'not_updated') {
-                    this.statusModalTab = (tab === 'updated' || tab === 'not_updated' || tab === 'all') ? tab : 'not_updated';
+                    const allowed = ['updated', 'not_updated', 'all', 'kecamatan_not_updated'];
+                    this.statusModalTab = allowed.includes(tab) ? tab : 'not_updated';
                     this.statusModalSearch = '';
                     this.statusModalKabupaten = '';
+                    this.statusModalKecFilter = 'zero';
                     this.statusModalLimit = 100;
                     this.statusModalOpen = true;
                 },
@@ -743,7 +833,8 @@
                 },
 
                 setStatusModalTab(tab) {
-                    this.statusModalTab = (tab === 'updated' || tab === 'not_updated' || tab === 'all') ? tab : 'not_updated';
+                    const allowed = ['updated', 'not_updated', 'all', 'kecamatan_not_updated'];
+                    this.statusModalTab = allowed.includes(tab) ? tab : 'not_updated';
                     this.statusModalLimit = 100;
                 },
 
@@ -754,6 +845,16 @@
                 openVillageFromModal(item) {
                     this.statusModalOpen = false;
                     this.openVillageRow(item);
+                },
+
+                openKecamatanFromModal(kec) {
+                    if (!kec) return;
+                    this.selectedKabupaten = kec.kabupaten || '';
+                    this.selectedKecamatan = kec.kecamatan || '';
+                    this.desaSearch = '';
+                    this.desaFilter = kec.notUpdatedDesa > 0 ? 'not_updated' : 'all';
+                    this.statusModalOpen = false;
+                    this.goToStep(2);
                 },
             };
         };
@@ -801,7 +902,7 @@
 
                 @if($isConfigured)
                     <div class="pt-4 border-t border-slate-100 space-y-3">
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                             <button type="button"
                                     @click="openStatusModal('updated')"
                                     :disabled="loadingRegions"
@@ -811,11 +912,15 @@
                                         <i class="fa-solid fa-circle-check text-base"></i>
                                     </span>
                                     <div class="min-w-0">
-                                        <div class="text-xs font-bold uppercase tracking-wider text-emerald-800">Sudah Update</div>
+                                        <div class="text-xs font-bold uppercase tracking-wider text-emerald-800">Desa Sudah Update</div>
                                         <div x-show="loadingRegions" class="h-6 w-24 rounded-md bg-emerald-200/80 animate-pulse mt-1"></div>
-                                        <div x-show="!loadingRegions" style="display: none;" class="text-lg sm:text-xl font-extrabold text-emerald-900">
-                                            <span x-text="formatNum(updatedDesaCount)">0</span>
-                                            <span class="text-xs sm:text-sm font-bold text-emerald-700">desa</span>
+                                        <div x-show="!loadingRegions" style="display: none;">
+                                            <div class="text-lg sm:text-xl font-extrabold text-emerald-900">
+                                                <span x-text="formatNum(updatedDesaCount)">0</span>
+                                                <span class="text-xs sm:text-sm font-bold text-emerald-700">desa</span>
+                                            </div>
+                                            <div class="text-[11px] font-semibold text-emerald-700/90"
+                                                 x-text="'dari ' + formatNum(totalDesaCount) + ' desa'"></div>
                                         </div>
                                     </div>
                                 </div>
@@ -834,11 +939,15 @@
                                         <i class="fa-solid fa-clock text-base"></i>
                                     </span>
                                     <div class="min-w-0">
-                                        <div class="text-xs font-bold uppercase tracking-wider text-rose-800">Belum Update</div>
+                                        <div class="text-xs font-bold uppercase tracking-wider text-rose-800">Desa Belum Update</div>
                                         <div x-show="loadingRegions" class="h-6 w-24 rounded-md bg-rose-200/80 animate-pulse mt-1"></div>
-                                        <div x-show="!loadingRegions" style="display: none;" class="text-lg sm:text-xl font-extrabold text-rose-900">
-                                            <span x-text="formatNum(notUpdatedDesaCount)">0</span>
-                                            <span class="text-xs sm:text-sm font-bold text-rose-700">desa</span>
+                                        <div x-show="!loadingRegions" style="display: none;">
+                                            <div class="text-lg sm:text-xl font-extrabold text-rose-900">
+                                                <span x-text="formatNum(notUpdatedDesaCount)">0</span>
+                                                <span class="text-xs sm:text-sm font-bold text-rose-700">desa</span>
+                                            </div>
+                                            <div class="text-[11px] font-semibold text-rose-700/90"
+                                                 x-text="'dari ' + formatNum(totalDesaCount) + ' desa'"></div>
                                         </div>
                                     </div>
                                 </div>
@@ -846,6 +955,40 @@
                                     <span>Lihat detail</span>
                                     <i class="fa-solid fa-arrow-right group-hover:translate-x-0.5 transition"></i>
                                 </span>
+                            </button>
+
+                            <button type="button"
+                                    @click="openStatusModal('kecamatan_not_updated')"
+                                    :disabled="loadingRegions"
+                                    class="group text-left rounded-2xl border border-amber-200 bg-amber-50/70 hover:bg-amber-100/70 hover:border-amber-300 px-4 py-3.5 transition cursor-pointer flex flex-col justify-between gap-2.5 disabled:opacity-60 disabled:cursor-wait">
+                                <div class="flex items-center justify-between gap-3">
+                                    <div class="flex items-center gap-3 min-w-0">
+                                        <span class="w-10 h-10 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                                            <i class="fa-solid fa-map-location-dot text-base"></i>
+                                        </span>
+                                        <div class="min-w-0">
+                                            <div class="text-xs font-bold uppercase tracking-wider text-amber-900">Kecamatan Belum Update</div>
+                                            <div x-show="loadingRegions" class="h-6 w-24 rounded-md bg-amber-200/80 animate-pulse mt-1"></div>
+                                            <div x-show="!loadingRegions" style="display: none;" class="text-lg sm:text-xl font-extrabold text-amber-950">
+                                                <span x-text="formatNum(zeroUpdatedKecamatanCount)">0</span>
+                                                <span class="text-xs sm:text-sm font-bold text-amber-800">dari <span x-text="formatNum(totalKecamatanCount)">0</span> kec.</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-amber-900 text-xs font-bold shrink-0 group-hover:border-amber-300">
+                                        <span>Lihat detail</span>
+                                        <i class="fa-solid fa-arrow-right group-hover:translate-x-0.5 transition"></i>
+                                    </span>
+                                </div>
+                                <div x-show="!loadingRegions" style="display: none;"
+                                     class="pt-2 border-t border-amber-200/70 flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                                    <span class="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800"
+                                          x-text="'Belum mulai: ' + formatNum(zeroUpdatedKecamatanCount)"></span>
+                                    <span class="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900"
+                                          x-text="'Sebagian: ' + formatNum(partialUpdatedKecamatanCount)"></span>
+                                    <span class="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800"
+                                          x-text="'Selesai: ' + formatNum(completedKecamatanCount)"></span>
+                                </div>
                             </button>
                         </div>
 
@@ -1728,6 +1871,40 @@
                                 :class="statusModalTab === 'all' ? 'bg-slate-800 text-white border-slate-800 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'">
                             Semua Desa (<span x-text="formatNum(totalDesaCount)">0</span>)
                         </button>
+                        <button type="button"
+                                @click="setStatusModalTab('kecamatan_not_updated')"
+                                class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer inline-flex items-center gap-1.5"
+                                :class="statusModalTab === 'kecamatan_not_updated' ? 'bg-amber-600 text-white border-amber-600 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-50'">
+                            <i class="fa-solid fa-map-location-dot text-xs"></i>
+                            <span>Kec. Belum Update (<span x-text="formatNum(zeroUpdatedKecamatanCount)">0</span>)</span>
+                        </button>
+                    </div>
+
+                    <div x-show="statusModalTab === 'kecamatan_not_updated'" style="display: none;" class="flex flex-wrap items-center gap-1.5">
+                        <button type="button"
+                                @click="statusModalKecFilter = 'zero'; statusModalLimit = 100"
+                                class="px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer"
+                                :class="statusModalKecFilter === 'zero' ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-rose-50'">
+                            Belum Sama Sekali (<span x-text="formatNum(zeroUpdatedKecamatanCount)">0</span>)
+                        </button>
+                        <button type="button"
+                                @click="statusModalKecFilter = 'partial'; statusModalLimit = 100"
+                                class="px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer"
+                                :class="statusModalKecFilter === 'partial' ? 'bg-amber-600 text-white border-amber-600 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-50'">
+                            Sebagian Update (<span x-text="formatNum(partialUpdatedKecamatanCount)">0</span>)
+                        </button>
+                        <button type="button"
+                                @click="statusModalKecFilter = 'incomplete'; statusModalLimit = 100"
+                                class="px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer"
+                                :class="statusModalKecFilter === 'incomplete' ? 'bg-slate-800 text-white border-slate-800 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'">
+                            Semua Belum Selesai (<span x-text="formatNum(incompleteKecamatanCount)">0</span>)
+                        </button>
+                        <button type="button"
+                                @click="statusModalKecFilter = 'completed'; statusModalLimit = 100"
+                                class="px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer"
+                                :class="statusModalKecFilter === 'completed' ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50'">
+                            Lengkap 100% (<span x-text="formatNum(completedKecamatanCount)">0</span>)
+                        </button>
                     </div>
 
                     <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
@@ -1735,7 +1912,7 @@
                             <input type="text"
                                 x-model.trim="statusModalSearch"
                                 @input="statusModalLimit = 100"
-                                placeholder="Cari nama desa, kecamatan, kabupaten, nama PKB, NIP, atau keterangan..."
+                                :placeholder="statusModalTab === 'kecamatan_not_updated' ? 'Cari nama kecamatan, kode kecamatan, atau kabupaten...' : 'Cari nama desa, kecamatan, kabupaten, nama PKB, NIP, atau keterangan...'"
                                 class="w-full min-h-[44px] pl-10 pr-9 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 outline-none">
                             <i class="fa-solid fa-magnifying-glass text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
                             <button type="button"
@@ -1763,68 +1940,159 @@
                     </div>
 
                     <div class="text-xs font-semibold text-slate-600">
-                        Menampilkan <strong class="text-slate-900" x-text="formatNum(visibleStatusModalList.length)">0</strong>
-                        dari <strong class="text-slate-900" x-text="formatNum(filteredStatusModalList.length)">0</strong> desa
+                        <span x-show="statusModalTab !== 'kecamatan_not_updated'">
+                            Menampilkan <strong class="text-slate-900" x-text="formatNum(visibleStatusModalList.length)">0</strong>
+                            dari <strong class="text-slate-900" x-text="formatNum(filteredStatusModalList.length)">0</strong> desa
+                        </span>
+                        <span x-show="statusModalTab === 'kecamatan_not_updated'" style="display: none;">
+                            Menampilkan <strong class="text-slate-900" x-text="formatNum(visibleStatusModalKecamatanList.length)">0</strong>
+                            dari <strong class="text-slate-900" x-text="formatNum(filteredStatusModalKecamatanList.length)">0</strong> kecamatan
+                        </span>
                     </div>
                 </div>
 
-                {{-- DAFTAR DESA SCROLLABLE --}}
-                <div class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-2.5">
-                    <template x-if="filteredStatusModalList.length === 0">
-                        <div class="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-sm text-slate-500">
-                            Tidak ada desa yang sesuai dengan kata kunci pencarian atau filter saat ini.
-                        </div>
-                    </template>
-
-                    <template x-for="item in visibleStatusModalList" :key="item.rowIndex">
-                        <div class="rounded-2xl border border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/30 p-3.5 sm:p-4 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                            <div class="min-w-0 space-y-1">
-                                <div class="flex flex-wrap items-center gap-2">
-                                    <span class="text-sm sm:text-base font-extrabold text-slate-900" x-text="item.desa"></span>
-                                    <span x-show="item.kodeDesa" style="display: none;"
-                                          class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-bold"
-                                          x-text="item.kodeDesa"></span>
-                                    <span x-show="item.isUpdated" style="display: none;"
-                                          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
-                                        <i class="fa-solid fa-circle-check text-[10px]"></i>
-                                        <span>Sudah Update</span>
-                                    </span>
-                                    <span x-show="!item.isUpdated"
-                                          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[11px] font-bold">
-                                        <i class="fa-solid fa-clock text-[10px]"></i>
-                                        <span>Belum Update</span>
-                                    </span>
-                                </div>
-
-                                <div class="text-xs text-slate-600">
-                                    <span x-show="item.kodeKecamatan" style="display: none;" x-text="item.kodeKecamatan + ' - '"></span>
-                                    <span x-text="item.kecamatan + ' · ' + item.kabupaten"></span>
-                                </div>
-
-                                <div class="text-xs font-medium" :class="item.pkb ? 'text-sky-700' : 'text-amber-700 font-semibold'"
-                                     x-text="item.pkb ? ('PKB: ' + item.pkb + (item.nip ? ' (' + item.nip + ')' : '')) : 'PKB belum diisi'"></div>
-
-                                <div x-show="item.keterangan" style="display: none;"
-                                     class="text-[11px] font-semibold text-emerald-700 break-words"
-                                     x-text="item.keterangan"></div>
+                {{-- DAFTAR DESA / KECAMATAN SCROLLABLE --}}
+                <div class="flex-1 overflow-y-auto p-4 sm:p-6">
+                    <div x-show="statusModalTab !== 'kecamatan_not_updated'" class="space-y-2.5">
+                        <template x-if="filteredStatusModalList.length === 0">
+                            <div class="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-sm text-slate-500">
+                                Tidak ada desa yang sesuai dengan kata kunci pencarian atau filter saat ini.
                             </div>
+                        </template>
 
+                        <template x-for="item in visibleStatusModalList" :key="item.rowIndex">
+                            <div class="rounded-2xl border border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/30 p-3.5 sm:p-4 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div class="min-w-0 space-y-1">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="text-sm sm:text-base font-extrabold text-slate-900" x-text="item.desa"></span>
+                                        <span x-show="item.kodeDesa" style="display: none;"
+                                              class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-bold"
+                                              x-text="item.kodeDesa"></span>
+                                        <span x-show="item.isUpdated" style="display: none;"
+                                              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                                            <i class="fa-solid fa-circle-check text-[10px]"></i>
+                                            <span>Sudah Update</span>
+                                        </span>
+                                        <span x-show="!item.isUpdated"
+                                              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[11px] font-bold">
+                                            <i class="fa-solid fa-clock text-[10px]"></i>
+                                            <span>Belum Update</span>
+                                        </span>
+                                    </div>
+
+                                    <div class="text-xs text-slate-600">
+                                        <span x-show="item.kodeKecamatan" style="display: none;" x-text="item.kodeKecamatan + ' - '"></span>
+                                        <span x-text="item.kecamatan + ' · ' + item.kabupaten"></span>
+                                    </div>
+
+                                    <div class="text-xs font-medium" :class="item.pkb ? 'text-sky-700' : 'text-amber-700 font-semibold'"
+                                         x-text="item.pkb ? ('PKB: ' + item.pkb + (item.nip ? ' (' + item.nip + ')' : '')) : 'PKB belum diisi'"></div>
+
+                                    <div x-show="item.keterangan" style="display: none;"
+                                         class="text-[11px] font-semibold text-emerald-700 break-words"
+                                         x-text="item.keterangan"></div>
+                                </div>
+
+                                <button type="button"
+                                        @click="openVillageFromModal(item)"
+                                        class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer shrink-0">
+                                    <span>Buka &amp; Edit</span>
+                                    <i class="fa-solid fa-arrow-right"></i>
+                                </button>
+                            </div>
+                        </template>
+
+                        <div x-show="filteredStatusModalList.length > statusModalLimit" style="display: none;" class="pt-2 text-center">
                             <button type="button"
-                                    @click="openVillageFromModal(item)"
-                                    class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer shrink-0">
-                                <span>Buka &amp; Edit</span>
-                                <i class="fa-solid fa-arrow-right"></i>
+                                    @click="loadMoreStatusModal()"
+                                    class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer">
+                                <i class="fa-solid fa-angles-down"></i>
+                                <span x-text="'Tampilkan 100 Desa Berikutnya (sisa ' + formatNum(filteredStatusModalList.length - statusModalLimit) + ' desa)'"></span>
                             </button>
                         </div>
-                    </template>
+                    </div>
 
-                    <div x-show="filteredStatusModalList.length > statusModalLimit" style="display: none;" class="pt-2 text-center">
-                        <button type="button"
-                                @click="loadMoreStatusModal()"
-                                class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer">
-                            <i class="fa-solid fa-angles-down"></i>
-                            <span x-text="'Tampilkan 100 Desa Berikutnya (sisa ' + formatNum(filteredStatusModalList.length - statusModalLimit) + ' desa)'"></span>
-                        </button>
+                    <div x-show="statusModalTab === 'kecamatan_not_updated'" style="display: none;" class="space-y-2.5">
+                        <template x-if="filteredStatusModalKecamatanList.length === 0">
+                            <div class="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-sm text-slate-500">
+                                Tidak ada kecamatan yang sesuai dengan filter atau kata kunci pencarian saat ini.
+                            </div>
+                        </template>
+
+                        <template x-for="kec in visibleStatusModalKecamatanList" :key="kec.key">
+                            <div class="rounded-2xl border border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/25 p-3.5 sm:p-4 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div class="min-w-0 flex-1 space-y-1.5">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="text-sm sm:text-base font-extrabold text-slate-900" x-text="'KEC. ' + kec.kecamatan"></span>
+                                        <span x-show="kec.kodeKecamatan" style="display: none;"
+                                              class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-bold"
+                                              x-text="kec.kodeKecamatan"></span>
+                                        <span x-show="kec.updatedDesa === 0"
+                                              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[11px] font-bold">
+                                            <i class="fa-solid fa-clock text-[10px]"></i>
+                                            <span>Belum Update</span>
+                                        </span>
+                                        <span x-show="kec.updatedDesa > 0 && kec.notUpdatedDesa > 0" style="display: none;"
+                                              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
+                                            <i class="fa-solid fa-hourglass-half text-[10px]"></i>
+                                            <span>Sebagian</span>
+                                        </span>
+                                        <span x-show="kec.totalDesa > 0 && kec.notUpdatedDesa === 0" style="display: none;"
+                                              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                                            <i class="fa-solid fa-circle-check text-[10px]"></i>
+                                            <span>Lengkap 100%</span>
+                                        </span>
+                                    </div>
+
+                                    <div class="text-xs font-medium text-slate-600" x-text="kec.kabupaten"></div>
+
+                                    <div class="space-y-2 max-w-lg pt-0.5">
+                                        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                                            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold">
+                                                <span>Total:</span>
+                                                <strong class="text-slate-900" x-text="formatNum(kec.totalDesa) + ' desa'"></strong>
+                                            </span>
+                                            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
+                                                <i class="fa-solid fa-circle-check text-[10px] text-emerald-600"></i>
+                                                <span>Sudah:</span>
+                                                <strong x-text="formatNum(kec.updatedDesa) + ' desa'"></strong>
+                                            </span>
+                                            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-semibold"
+                                                  :class="kec.notUpdatedDesa > 0 ? 'bg-rose-50 border border-rose-200 text-rose-800' : 'bg-slate-100 text-slate-500'">
+                                                <i class="fa-solid fa-clock text-[10px]" :class="kec.notUpdatedDesa > 0 ? 'text-rose-600' : 'text-slate-400'"></i>
+                                                <span>Belum:</span>
+                                                <strong x-text="formatNum(kec.notUpdatedDesa) + ' desa'"></strong>
+                                            </span>
+                                        </div>
+                                        <div class="flex items-center gap-2.5">
+                                            <div class="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden">
+                                                <div class="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                                                     :style="{ width: kec.progressPercent + '%' }"></div>
+                                            </div>
+                                            <span class="text-xs font-bold shrink-0"
+                                                  :class="kec.progressPercent >= 100 ? 'text-emerald-700' : (kec.progressPercent > 0 ? 'text-amber-700' : 'text-slate-500')"
+                                                  x-text="kec.progressPercent + '%'"></span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <button type="button"
+                                        @click="openKecamatanFromModal(kec)"
+                                        class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer shrink-0">
+                                    <span>Lihat Desa</span>
+                                    <i class="fa-solid fa-arrow-right"></i>
+                                </button>
+                            </div>
+                        </template>
+
+                        <div x-show="filteredStatusModalKecamatanList.length > statusModalLimit" style="display: none;" class="pt-2 text-center">
+                            <button type="button"
+                                    @click="loadMoreStatusModal()"
+                                    class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer">
+                                <i class="fa-solid fa-angles-down"></i>
+                                <span x-text="'Tampilkan 100 Kecamatan Berikutnya (sisa ' + formatNum(filteredStatusModalKecamatanList.length - statusModalLimit) + ' kec)'"></span>
+                            </button>
+                        </div>
                     </div>
                 </div>
 
