@@ -65,6 +65,10 @@
                 statusModalLimit: 100,
                 statusModalKecFilter: 'zero',
 
+                kecamatanVillages: [],
+                validationModalColIndex: null,
+                validationModalSearch: '',
+
                 init() {
                     if (this.isConfigured) {
                         this.loadRegions(false);
@@ -450,6 +454,9 @@
 
                     this.originalValues = orig;
                     this.draftValues = draft;
+                    this.kecamatanVillages = Array.isArray(json.kecamatanVillages) ? json.kecamatanVillages : [];
+                    this.validationModalColIndex = null;
+                    this.validationModalSearch = '';
                 },
 
                 classifyCategory(header) {
@@ -689,6 +696,14 @@
                             absDiff: 0,
                             matched: false,
                             neededForThisVillage: 0,
+                            ruleType: 'sheet_target',
+                            perPkbTarget: 0,
+                            pkbCount: 0,
+                            hasEmptyPkb: false,
+                            currentPkbKey: '',
+                            currentPkbName: '',
+                            currentPkbVillageCount: 0,
+                            pkbBreakdown: [],
                         };
                     }
                     const otherDesaTotal = this.roundTwo(col.validation.otherDesaTotal || 0);
@@ -697,6 +712,7 @@
                     const liveTotal = this.roundTwo(otherDesaTotal + currentVal);
                     const diff = this.roundTwo(liveTotal - target);
                     const needed = this.roundTwo(target - otherDesaTotal);
+                    const hasEmptyPkb = Boolean(col.validation.hasEmptyPkb);
 
                     return {
                         hasTarget: true,
@@ -706,8 +722,16 @@
                         liveTotal,
                         diff,
                         absDiff: Math.abs(diff),
-                        matched: Math.abs(diff) < 1e-6,
+                        matched: !hasEmptyPkb && Math.abs(diff) < 1e-6,
                         neededForThisVillage: needed,
+                        ruleType: col.validation.ruleType || 'sheet_target',
+                        perPkbTarget: Number(col.validation.perPkbTarget || 0),
+                        pkbCount: Number(col.validation.pkbCount || 0),
+                        hasEmptyPkb,
+                        currentPkbKey: col.validation.currentPkbKey || '',
+                        currentPkbName: col.validation.currentPkbName || '',
+                        currentPkbVillageCount: Number(col.validation.currentPkbVillageCount || 0),
+                        pkbBreakdown: Array.isArray(col.validation.pkbBreakdown) ? col.validation.pkbBreakdown : [],
                     };
                 },
 
@@ -730,6 +754,15 @@
 
                 get modifiedCount() {
                     return Object.keys(this.modifiedEntries).length;
+                },
+
+                get canConfirmVillageAsValid() {
+                    return (
+                        !this.activeRowMeta.isUpdated
+                        && this.modifiedCount === 0
+                        && this.indicatorColumns.length > 0
+                        && this.redIndicatorCount === 0
+                    );
                 },
 
                 setTidakAda(colIndex) {
@@ -780,15 +813,7 @@
                             }
                         }
 
-                        /* Sinkronkan juga PKB/NIP/Keterangan di daftar regions lokal */
-                        const idx = this.regions.findIndex(r => r.rowIndex === this.activeRowMeta.rowIndex);
-                        if (idx !== -1) {
-                            this.regions[idx].pkb = this.activeRowMeta.pkb;
-                            this.regions[idx].nip = this.activeRowMeta.nip;
-                            this.regions[idx].keterangan = this.activeRowMeta.keterangan;
-                            this.regions[idx].isUpdated = Boolean(this.activeRowMeta.isUpdated);
-                            this.summary.updatedDesaCount = this.regions.filter(r => r.isUpdated).length;
-                        }
+                        this.syncActiveRowToRegions();
 
                         this.lastSavedAt = json.updatedAt || 'Baru saja';
                         let toastMsg = 'Perubahan Desa ' + this.activeRowMeta.desa + ' berhasil disimpan ke Spreadsheet!';
@@ -807,6 +832,68 @@
                         this.showToast('error', this.saveError);
                     } finally {
                         this.saving = false;
+                    }
+                },
+
+                async confirmVillageAsValid() {
+                    if (this.saving || !this.canConfirmVillageAsValid) return;
+
+                    this.saving = true;
+                    this.saveError = '';
+
+                    try {
+                        const res = await fetch(this.routes.update, {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': this.csrfToken,
+                            },
+                            body: JSON.stringify({
+                                rowIndex: this.activeRowMeta.rowIndex,
+                                kabupaten: this.activeRowMeta.kabupaten,
+                                kecamatan: this.activeRowMeta.kecamatan,
+                                desa: this.activeRowMeta.desa,
+                                confirmNoChanges: true,
+                                updates: {},
+                            }),
+                        });
+
+                        const json = await res.json().catch(() => ({}));
+                        if (!res.ok || !json.success) {
+                            this.saveError = json.message || json.error || ('Gagal mengonfirmasi data desa (HTTP ' + res.status + ').');
+                            this.showToast('error', this.saveError);
+                            return;
+                        }
+
+                        if (Array.isArray(json.columns)) {
+                            this.applyRowResponse(json);
+                        } else {
+                            this.activeRowMeta.isUpdated = true;
+                            this.activeRowMeta.keterangan = json.keterangan || 'Sudah Dicek / Sesuai';
+                        }
+
+                        this.syncActiveRowToRegions();
+                        this.lastSavedAt = json.updatedAt || 'Baru saja';
+                        this.showToast('success', 'Desa ' + this.activeRowMeta.desa + ' dikonfirmasi sudah sesuai dan tercatat di Spreadsheet!');
+                    } catch (e) {
+                        console.error(e);
+                        this.saveError = 'Terjadi kesalahan jaringan saat mengonfirmasi data ke Spreadsheet.';
+                        this.showToast('error', this.saveError);
+                    } finally {
+                        this.saving = false;
+                    }
+                },
+
+                syncActiveRowToRegions() {
+                    /* Sinkronkan juga PKB/NIP/Keterangan di daftar regions lokal */
+                    const idx = this.regions.findIndex(r => r.rowIndex === this.activeRowMeta.rowIndex);
+                    if (idx !== -1) {
+                        this.regions[idx].pkb = this.activeRowMeta.pkb;
+                        this.regions[idx].nip = this.activeRowMeta.nip;
+                        this.regions[idx].keterangan = this.activeRowMeta.keterangan;
+                        this.regions[idx].isUpdated = Boolean(this.activeRowMeta.isUpdated);
+                        this.summary.updatedDesaCount = this.regions.filter(r => r.isUpdated).length;
                     }
                 },
 
@@ -856,6 +943,102 @@
                     this.statusModalOpen = false;
                     this.goToStep(2);
                 },
+
+                get validationModalCol() {
+                    if (this.validationModalColIndex === null) return null;
+                    return this.columns.find(c => Number(c.colIndex) === Number(this.validationModalColIndex)) || null;
+                },
+
+                get validationModalRows() {
+                    const col = this.validationModalCol;
+                    if (!col || !col.validation) return [];
+                    const map = (col.validation && col.validation.villageValues) ? col.validation.villageValues : {};
+                    const isPerPkb = col.validation.ruleType === 'per_pkb';
+                    const currentPkbKey = String(col.validation.currentPkbKey || '');
+                    const rows = (this.kecamatanVillages || []).map(v => {
+                        const isCurrent = Boolean(v.isCurrent || Number(v.rowIndex) === Number(this.activeRowMeta.rowIndex));
+                        const rawValue = isCurrent
+                            ? String(this.draftValues[col.colIndex] ?? '').trim()
+                            : String(map[String(v.rowIndex)] ?? '').trim();
+                        const vPkbKey = String(v.pkbKey || '');
+                        return {
+                            rowIndex: v.rowIndex,
+                            kodeDesa: v.kodeDesa || '',
+                            desa: v.desa || '',
+                            pkb: isCurrent ? (this.activeRowMeta.pkb || v.pkb || '') : (v.pkb || ''),
+                            pkbKey: vPkbKey,
+                            isSamePkb: isPerPkb && currentPkbKey !== '' && vPkbKey === currentPkbKey,
+                            isCurrent,
+                            rawValue,
+                            numericValue: this.parseNumeric(rawValue),
+                        };
+                    });
+                    return rows.sort((a, b) => {
+                        if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+                        if (a.isSamePkb !== b.isSamePkb) return a.isSamePkb ? -1 : 1;
+                        return Number(a.rowIndex) - Number(b.rowIndex);
+                    });
+                },
+
+                get liveValidationModalPkbBreakdown() {
+                    const col = this.validationModalCol;
+                    if (!col || !col.validation || col.validation.ruleType !== 'per_pkb') return [];
+                    const live = this.liveValidation(col);
+                    const list = Array.isArray(col.validation.pkbBreakdown) ? col.validation.pkbBreakdown : [];
+                    return list.map(item => {
+                        const isCur = Boolean(item.isCurrentPkb);
+                        const total = isCur ? live.liveTotal : this.roundTwo(item.total || 0);
+                        const target = Number(item.target || live.perPkbTarget || 132);
+                        const diff = this.roundTwo(total - target);
+                        return {
+                            ...item,
+                            total,
+                            target,
+                            diff,
+                            absDiff: Math.abs(diff),
+                            matched: Math.abs(diff) < 1e-6,
+                        };
+                    });
+                },
+
+                get filteredValidationModalRows() {
+                    const q = String(this.validationModalSearch || '').trim().toLowerCase();
+                    if (!q) return this.validationModalRows;
+                    return this.validationModalRows.filter(v => (
+                        String(v.desa || '').toLowerCase().includes(q)
+                        || String(v.kodeDesa || '').toLowerCase().includes(q)
+                        || String(v.pkb || '').toLowerCase().includes(q)
+                        || String(v.rawValue || '').toLowerCase().includes(q)
+                    ));
+                },
+
+                openValidationBreakdown(col) {
+                    if (!col || !col.validation) return;
+                    this.validationModalColIndex = col.colIndex;
+                    this.validationModalSearch = '';
+                },
+
+                closeValidationBreakdown() {
+                    this.validationModalColIndex = null;
+                    this.validationModalSearch = '';
+                },
+
+                openOtherVillageFromValidation(v) {
+                    if (!v || !v.rowIndex || v.isCurrent) return;
+                    if (this.modifiedCount > 0) {
+                        const ok = window.confirm('Ada ' + this.modifiedCount + ' perubahan yang belum disimpan di desa ini. Yakin ingin pindah ke Desa ' + v.desa + ' tanpa menyimpan?');
+                        if (!ok) return;
+                    }
+                    const match = this.regions.find(r => Number(r.rowIndex) === Number(v.rowIndex));
+                    const target = match || {
+                        rowIndex: v.rowIndex,
+                        kabupaten: this.activeRowMeta.kabupaten,
+                        kecamatan: this.activeRowMeta.kecamatan,
+                        desa: v.desa,
+                    };
+                    this.closeValidationBreakdown();
+                    this.openVillageRow(target);
+                },
             };
         };
 
@@ -867,7 +1050,7 @@
     </script>
 
     <div x-data="skpDesaApp()"
-        @keydown.escape.window="if (statusModalOpen) closeStatusModal()"
+        @keydown.escape.window="if (validationModalColIndex !== null) { closeValidationBreakdown(); } else if (statusModalOpen) { closeStatusModal(); }"
         class="min-h-screen bg-slate-50 py-6 sm:py-8 px-4 sm:px-6 lg:px-8">
         <div class="max-w-6xl mx-auto space-y-6">
 
@@ -1452,6 +1635,15 @@
                                 <span>Ganti Desa</span>
                             </button>
                             <button type="button"
+                                    x-show="canConfirmVillageAsValid"
+                                    @click="confirmVillageAsValid()"
+                                    :disabled="saving"
+                                    style="display: none;"
+                                    class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer disabled:opacity-60">
+                                <i class="fa-solid" :class="saving ? 'fa-spinner fa-spin' : 'fa-circle-check'"></i>
+                                <span x-text="saving ? 'Menyimpan...' : 'Konfirmasi Data Sudah Sesuai'">Konfirmasi Data Sudah Sesuai</span>
+                            </button>
+                            <button type="button"
                                     @click="saveChanges()"
                                     :disabled="saving || modifiedCount === 0"
                                     class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer"
@@ -1546,7 +1738,7 @@
                                     </div>
                                     <div class="text-xs sm:text-sm font-semibold mt-0.5 break-words"
                                          :class="activeRowMeta.isUpdated ? 'text-emerald-900' : 'text-slate-600'"
-                                         x-text="activeRowMeta.keterangan || 'Belum pernah diubah lewat sistem (kolom KETERANGAN akan terisi otomatis saat Anda klik Simpan Perubahan).'">
+                                         x-text="activeRowMeta.keterangan || (redIndicatorCount > 0 ? ('Belum diubah — masih ada ' + redIndicatorCount + ' indikator merah yang perlu diperbarui lalu disimpan.') : 'Belum tercatat di kolom KETERANGAN. Karena tidak ada indikator merah, Anda dapat klik Konfirmasi Data Sudah Sesuai.')">
                                     </div>
                                 </div>
                             </div>
@@ -1714,7 +1906,7 @@
                                                             <span x-show="col.validation" style="display: none;"
                                                                 class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-bold">
                                                                 <i class="fa-solid fa-bullseye text-[10px]"></i>
-                                                                <span x-text="'Target Kec: ' + formatNum(liveValidation(col).target)"></span>
+                                                                <span x-text="(liveValidation(col).ruleType === 'per_pkb' ? 'Target PKB: ' : 'Target Kec: ') + formatNum(liveValidation(col).target)"></span>
                                                             </span>
 
                                                             <span x-show="isModified(col.colIndex)" style="display: none;"
@@ -1754,34 +1946,54 @@
                                                     </div>
                                                 </div>
 
-                                                {{-- VALIDASI TARGET KECAMATAN LANGSUNG --}}
-                                                <div x-show="col.validation" style="display: none;"
-                                                     class="rounded-xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                                                     :class="liveValidation(col).matched ? 'bg-emerald-50/90 border-emerald-200 text-emerald-900' : 'bg-rose-50/90 border-rose-200 text-rose-900'">
+                                                {{-- VALIDASI TARGET KECAMATAN LANGSUNG (DAPAT DIKLIK UNTUK RINCIAN DESA LAIN) --}}
+                                                <button type="button"
+                                                     x-show="col.validation"
+                                                     @click="openValidationBreakdown(col)"
+                                                     style="display: none;"
+                                                     class="w-full text-left rounded-xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs transition cursor-pointer hover:ring-2 hover:ring-offset-1"
+                                                     :class="liveValidation(col).matched ? 'bg-emerald-50/90 border-emerald-200 text-emerald-900 hover:ring-emerald-300' : 'bg-rose-50/90 border-rose-200 text-rose-900 hover:ring-rose-300'">
                                                     <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                                        <span>
+                                                        <span x-show="liveValidation(col).ruleType !== 'per_pkb'">
                                                             Target Kec. <strong x-text="activeRowMeta.kecamatan"></strong>:
                                                             <strong x-text="formatNum(liveValidation(col).target)"></strong>
                                                         </span>
-                                                        <span class="opacity-50">&bull;</span>
-                                                        <span>
-                                                            Desa lain: <strong x-text="formatNum(liveValidation(col).otherDesaTotal)"></strong>
+                                                        <span x-show="liveValidation(col).ruleType === 'per_pkb'" style="display: none;">
+                                                            Target PKB
+                                                            <strong x-text="liveValidation(col).currentPkbName || '(Belum Diisi)'"></strong>:
+                                                            <strong x-text="formatNum(liveValidation(col).target)"></strong>
                                                         </span>
                                                         <span class="opacity-50">&bull;</span>
+                                                        <span class="underline decoration-dotted underline-offset-2">
+                                                            <span x-text="liveValidation(col).ruleType === 'per_pkb' ? 'Desa lain PKB ini:' : 'Desa lain:'">Desa lain:</span>
+                                                            <strong x-text="formatNum(liveValidation(col).otherDesaTotal)"></strong>
+                                                        </span>
+                                                        <span class="opacity-50">&bull;</span>
                                                         <span>
-                                                            Total gabungan: <strong x-text="formatNum(liveValidation(col).liveTotal)"></strong>
+                                                            <span x-text="liveValidation(col).ruleType === 'per_pkb' ? 'Total PKB ini:' : 'Total gabungan:'">Total gabungan:</span>
+                                                            <strong x-text="formatNum(liveValidation(col).liveTotal)"></strong>
                                                         </span>
                                                     </div>
-                                                    <div class="font-bold flex items-center gap-1.5 shrink-0">
-                                                        <i class="fa-solid" :class="liveValidation(col).matched ? 'fa-circle-check text-emerald-600' : 'fa-triangle-exclamation text-rose-600'"></i>
-                                                        <span x-show="liveValidation(col).matched">
-                                                            Sesuai target — otomatis Hijau se-kecamatan saat disimpan
+                                                    <div class="font-bold flex flex-wrap items-center gap-2 shrink-0">
+                                                        <span class="inline-flex items-center gap-1.5">
+                                                            <i class="fa-solid" :class="liveValidation(col).matched ? 'fa-circle-check text-emerald-600' : 'fa-triangle-exclamation text-rose-600'"></i>
+                                                            <span x-show="liveValidation(col).ruleType === 'per_pkb' && liveValidation(col).hasEmptyPkb" style="display: none;">
+                                                                Nama PKB/NIP desa ini kosong — isi dulu agar validasi 132/PKB aktif
+                                                            </span>
+                                                            <span x-show="liveValidation(col).matched">
+                                                                <span x-text="liveValidation(col).ruleType === 'per_pkb' ? 'Sesuai target PKB (132) — otomatis Hijau untuk desa PKB ini saat disimpan' : 'Sesuai target — otomatis Hijau se-kecamatan saat disimpan'"></span>
+                                                            </span>
+                                                            <span x-show="!liveValidation(col).matched && !(liveValidation(col).ruleType === 'per_pkb' && liveValidation(col).hasEmptyPkb)"
+                                                                  x-text="(liveValidation(col).diff < 0 ? 'Kurang ' : 'Lebih ') + formatNum(liveValidation(col).absDiff) + ' dari target' + (liveValidation(col).neededForThisVillage >= 0 ? ' (saran desa ini: ' + formatNum(liveValidation(col).neededForThisVillage) + ')' : '')">
+                                                            </span>
                                                         </span>
-                                                        <span x-show="!liveValidation(col).matched"
-                                                              x-text="(liveValidation(col).diff < 0 ? 'Kurang ' : 'Lebih ') + formatNum(liveValidation(col).absDiff) + ' dari target' + (liveValidation(col).neededForThisVillage >= 0 ? ' (saran desa ini: ' + formatNum(liveValidation(col).neededForThisVillage) + ')' : '')">
+                                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/85 border text-[11px] font-bold"
+                                                              :class="liveValidation(col).matched ? 'border-emerald-300 text-emerald-800' : 'border-rose-300 text-rose-800'">
+                                                            <span x-text="liveValidation(col).ruleType === 'per_pkb' ? 'Lihat rincian PKB &amp; desa' : 'Lihat rincian desa'">Lihat rincian desa</span>
+                                                            <i class="fa-solid fa-up-right-from-square text-[9px]"></i>
                                                         </span>
                                                     </div>
-                                                </div>
+                                                </button>
                                             </div>
                                         </template>
                                     </div>
@@ -1804,16 +2016,28 @@
                                 <span>Kembali ke Daftar Desa</span>
                             </button>
 
-                            <button type="button"
-                                    @click="saveChanges()"
-                                    :disabled="saving || modifiedCount === 0"
-                                    class="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-sm sm:text-base font-bold shadow-sm transition cursor-pointer"
-                                    :class="modifiedCount > 0 && !saving ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-slate-200 text-slate-500 cursor-not-allowed'">
-                                <i class="fa-solid" :class="saving ? 'fa-spinner fa-spin' : 'fa-floppy-disk'"></i>
-                                <span x-text="saving ? 'Menyimpan ke Spreadsheet...' : ('Simpan Perubahan' + (modifiedCount > 0 ? ' (' + modifiedCount + ' kolom)' : ''))">
-                                    Simpan Perubahan
-                                </span>
-                            </button>
+                            <div class="flex flex-wrap items-center justify-end gap-2.5">
+                                <button type="button"
+                                        x-show="canConfirmVillageAsValid"
+                                        @click="confirmVillageAsValid()"
+                                        :disabled="saving"
+                                        style="display: none;"
+                                        class="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm sm:text-base font-bold shadow-sm transition cursor-pointer disabled:opacity-60">
+                                    <i class="fa-solid" :class="saving ? 'fa-spinner fa-spin' : 'fa-circle-check'"></i>
+                                    <span x-text="saving ? 'Menyimpan...' : 'Konfirmasi Data Sudah Sesuai'">Konfirmasi Data Sudah Sesuai</span>
+                                </button>
+
+                                <button type="button"
+                                        @click="saveChanges()"
+                                        :disabled="saving || modifiedCount === 0"
+                                        class="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-sm sm:text-base font-bold shadow-sm transition cursor-pointer"
+                                        :class="modifiedCount > 0 && !saving ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-slate-200 text-slate-500 cursor-not-allowed'">
+                                    <i class="fa-solid" :class="saving ? 'fa-spinner fa-spin' : 'fa-floppy-disk'"></i>
+                                    <span x-text="saving ? 'Menyimpan ke Spreadsheet...' : ('Simpan Perubahan' + (modifiedCount > 0 ? ' (' + modifiedCount + ' kolom)' : ''))">
+                                        Simpan Perubahan
+                                    </span>
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </section>
@@ -2103,6 +2327,191 @@
                     </span>
                     <button type="button"
                             @click="closeStatusModal()"
+                            class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-bold transition cursor-pointer">
+                        Tutup
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        {{-- POPUP RINCIAN NILAI DESA PER KECAMATAN UNTUK VALIDASI TARGET --}}
+        <div x-show="validationModalCol !== null"
+            x-transition.opacity.duration.150ms
+            @click.self="closeValidationBreakdown()"
+            style="display: none;"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="skp-validation-modal-title"
+            class="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+            <div class="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
+                {{-- HEADER MODAL --}}
+                <div class="p-4 sm:p-6 border-b border-slate-100 flex items-start justify-between gap-3">
+                    <div class="space-y-1 min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-[11px] font-bold"
+                                  x-text="validationModalCol ? ('Kolom ' + validationModalCol.colLetter) : ''"></span>
+                            <span class="text-xs font-bold text-slate-500"
+                                  x-text="'KEC. ' + activeRowMeta.kecamatan + ' · ' + activeRowMeta.kabupaten"></span>
+                        </div>
+                        <h3 id="skp-validation-modal-title"
+                            class="text-base sm:text-lg font-extrabold text-slate-900 leading-snug"
+                            x-text="validationModalCol ? validationModalCol.header : ''"></h3>
+                        <p class="text-xs text-slate-500">
+                            Berikut rincian angka dari setiap desa di kecamatan ini agar mudah mengecek sumber perhitungan total gabungan.
+                        </p>
+                    </div>
+                    <button type="button"
+                            @click="closeValidationBreakdown()"
+                            aria-label="Tutup"
+                            class="w-10 h-10 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center justify-center transition cursor-pointer shrink-0">
+                        <i class="fa-solid fa-xmark text-lg"></i>
+                    </button>
+                </div>
+
+                {{-- RINGKASAN HITUNGAN + PENCARIAN --}}
+                <div class="p-4 sm:px-6 bg-slate-50 border-b border-slate-200 space-y-3">
+                    <div class="grid grid-cols-3 gap-2.5 text-xs">
+                        <div class="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2.5">
+                            <div class="text-[11px] font-bold uppercase tracking-wider text-indigo-700"
+                                 x-text="validationModalCol && liveValidation(validationModalCol).ruleType === 'per_pkb' ? 'Target Per PKB' : 'Target Kecamatan'">Target Kecamatan</div>
+                            <div class="text-base sm:text-lg font-extrabold text-indigo-950 mt-0.5"
+                                 x-text="validationModalCol ? formatNum(liveValidation(validationModalCol).target) : '0'"></div>
+                            <div x-show="validationModalCol && liveValidation(validationModalCol).ruleType === 'per_pkb'"
+                                 style="display: none;"
+                                 class="text-[11px] font-semibold text-indigo-700 mt-0.5">
+                                1 orang PKB harus 132
+                            </div>
+                        </div>
+                        <div class="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500"
+                                 x-text="validationModalCol && liveValidation(validationModalCol).ruleType === 'per_pkb' ? 'Desa Lain (PKB Ini)' : 'Desa Lain'">Desa Lain</div>
+                            <div class="text-base sm:text-lg font-extrabold text-slate-900 mt-0.5"
+                                 x-text="validationModalCol ? formatNum(liveValidation(validationModalCol).otherDesaTotal) : '0'"></div>
+                        </div>
+                        <div class="rounded-xl border px-3 py-2.5"
+                             :class="validationModalCol && liveValidation(validationModalCol).matched ? 'border-emerald-200 bg-emerald-50/80' : 'border-rose-200 bg-rose-50/80'">
+                            <div class="text-[11px] font-bold uppercase tracking-wider"
+                                 :class="validationModalCol && liveValidation(validationModalCol).matched ? 'text-emerald-700' : 'text-rose-700'"
+                                 x-text="validationModalCol && liveValidation(validationModalCol).ruleType === 'per_pkb' ? 'Total PKB Ini' : 'Total Gabungan'">Total Gabungan</div>
+                            <div class="text-base sm:text-lg font-extrabold mt-0.5"
+                                 :class="validationModalCol && liveValidation(validationModalCol).matched ? 'text-emerald-900' : 'text-rose-900'"
+                                 x-text="validationModalCol ? formatNum(liveValidation(validationModalCol).liveTotal) : '0'"></div>
+                        </div>
+                    </div>
+
+                    {{-- REKAP PER PKB UNTUK INDIKATOR KIE 132 --}}
+                    <div x-show="validationModalCol && liveValidation(validationModalCol).ruleType === 'per_pkb' && liveValidationModalPkbBreakdown.length > 0"
+                         style="display: none;"
+                         class="rounded-2xl border border-slate-200 bg-white p-3 space-y-2">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center justify-between gap-2">
+                            <span>Cek Target 132 Per Orang PKB di Kec. <span x-text="activeRowMeta.kecamatan"></span></span>
+                            <span class="text-slate-500" x-text="liveValidationModalPkbBreakdown.length + ' PKB'"></span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <template x-for="p in liveValidationModalPkbBreakdown" :key="p.key">
+                                <div class="rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                                     :class="p.matched ? 'border-emerald-200 bg-emerald-50/60' : 'border-rose-200 bg-rose-50/60'">
+                                    <div class="min-w-0">
+                                        <div class="font-bold text-slate-900 truncate flex items-center gap-1.5">
+                                            <span class="truncate" x-text="p.pkb"></span>
+                                            <span x-show="p.isCurrentPkb" style="display: none;"
+                                                  class="px-1.5 py-0.5 rounded bg-sky-600 text-white text-[9px] font-bold shrink-0">PKB ini</span>
+                                        </div>
+                                        <div class="text-[11px] text-slate-500" x-text="p.villageCount + ' desa'"></div>
+                                    </div>
+                                    <div class="text-right shrink-0">
+                                        <div class="font-extrabold" :class="p.matched ? 'text-emerald-800' : 'text-rose-800'"
+                                             x-text="formatNum(p.total) + ' / ' + formatNum(p.target)"></div>
+                                        <div class="text-[10px] font-bold" :class="p.matched ? 'text-emerald-700' : 'text-rose-700'"
+                                             x-text="p.matched ? 'Sesuai (Hijau)' : ((p.diff < 0 ? 'Kurang ' : 'Lebih ') + formatNum(p.absDiff))"></div>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+
+                    <div class="relative">
+                        <input type="text"
+                            x-model.trim="validationModalSearch"
+                            placeholder="Cari nama desa, kode desa, atau nama PKB..."
+                            class="w-full min-h-[42px] pl-10 pr-9 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 outline-none">
+                        <i class="fa-solid fa-magnifying-glass text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                        <button type="button"
+                                x-show="validationModalSearch"
+                                @click="validationModalSearch = ''"
+                                style="display: none;"
+                                aria-label="Hapus pencarian"
+                                class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
+                </div>
+
+                {{-- DAFTAR NILAI PER DESA --}}
+                <div class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-2.5">
+                    <template x-if="validationModalRows.length === 0">
+                        <div class="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-center text-xs sm:text-sm text-amber-900 space-y-1">
+                            <div class="font-bold">Rincian per desa belum tersedia dari Google Apps Script.</div>
+                            <p class="text-xs text-amber-800">Pastikan kode Apps Script terbaru sudah diterapkan (*Kelola deployment → Versi baru*), lalu buka ulang desa ini.</p>
+                        </div>
+                    </template>
+
+                    <template x-if="validationModalRows.length > 0 && filteredValidationModalRows.length === 0">
+                        <div class="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-500">
+                            Tidak ada desa yang cocok dengan pencarian "<span class="font-semibold" x-text="validationModalSearch"></span>".
+                        </div>
+                    </template>
+
+                    <template x-for="v in filteredValidationModalRows" :key="v.rowIndex">
+                        <div class="rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition"
+                             :class="v.isCurrent ? 'border-sky-300 bg-sky-50/70' : 'border-slate-200 bg-white hover:border-slate-300'">
+                            <div class="min-w-0 space-y-0.5">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="text-sm font-extrabold text-slate-900" x-text="v.desa"></span>
+                                    <span x-show="v.kodeDesa" style="display: none;"
+                                          class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-bold"
+                                          x-text="v.kodeDesa"></span>
+                                    <span x-show="v.isCurrent" style="display: none;"
+                                          class="px-2 py-0.5 rounded-full bg-sky-600 text-white text-[10px] font-bold">
+                                        Desa ini (sedang dibuka)
+                                    </span>
+                                    <span x-show="!v.isCurrent && v.isSamePkb" style="display: none;"
+                                          class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold">
+                                        PKB sama
+                                    </span>
+                                </div>
+                                <div class="text-xs" :class="v.pkb ? 'text-slate-600' : 'text-amber-700 font-semibold'"
+                                     x-text="v.pkb ? ('PKB: ' + v.pkb) : 'PKB belum diisi'"></div>
+                            </div>
+
+                            <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                                <div class="text-left sm:text-right">
+                                    <div class="text-sm font-extrabold"
+                                         :class="v.numericValue > 0 ? 'text-slate-900' : 'text-slate-400'"
+                                         x-text="v.rawValue || '0 (kosong)'"></div>
+                                    <div x-show="v.rawValue && String(v.numericValue) !== v.rawValue.replace(',', '.')"
+                                         style="display: none;"
+                                         class="text-[11px] text-slate-500"
+                                         x-text="'Dihitung: ' + formatNum(v.numericValue)"></div>
+                                </div>
+
+                                <button type="button"
+                                        x-show="!v.isCurrent"
+                                        @click="openOtherVillageFromValidation(v)"
+                                        class="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-sky-50 hover:border-sky-300 text-slate-800 hover:text-sky-800 text-xs font-bold transition cursor-pointer">
+                                    Buka <i class="fa-solid fa-arrow-right ml-1"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+
+                {{-- FOOTER MODAL --}}
+                <div class="px-4 sm:px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs text-slate-500"
+                          x-text="'Total dihitung dari ' + validationModalRows.length + ' desa di Kec. ' + activeRowMeta.kecamatan + '.'"></span>
+                    <button type="button"
+                            @click="closeValidationBreakdown()"
                             class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-bold transition cursor-pointer">
                         Tutup
                     </button>

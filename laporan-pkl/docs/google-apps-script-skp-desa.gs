@@ -23,6 +23,16 @@ const SHEET_NAME = 'ACEH';
 const VALIDATION_SHEET_NAME = 'VALIDASI TARGET KEC';
 const COLOR_VALID_GREEN = '#92d050';
 const COLOR_INVALID_RED = '#ff0000';
+const SCRIPT_CACHE_TTL_SECONDS = 600;
+const KIE_132_PER_PKB = 132;
+
+function makeCacheHash_(text) {
+  const raw = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, String(text || ''));
+  return raw.map(function (b) {
+    const hex = (b < 0 ? b + 256 : b).toString(16);
+    return hex.length === 1 ? '0' + hex : hex;
+  }).join('');
+}
 
 function getTargetSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -59,6 +69,7 @@ function detectColumns_(headers) {
   let pkbCol = 0;
   let nipCol = 0;
   let keteranganCol = 0;
+  let kie132Col = 0;
 
   for (let i = 0; i < headers.length; i++) {
     const h = normalizeIdentity_(headers[i]);
@@ -79,6 +90,10 @@ function detectColumns_(headers) {
       nipCol = col;
     } else if (h === 'KETERANGAN' && !keteranganCol) {
       keteranganCol = col;
+    }
+
+    if (!kie132Col && h.indexOf('KOMUNIKASI, INFORMASI, DAN EDUKASI') !== -1 && h.indexOf('132') !== -1) {
+      kie132Col = col;
     }
   }
 
@@ -109,6 +124,7 @@ function detectColumns_(headers) {
     pkbCol: pkbCol,
     nipCol: nipCol,
     keteranganCol: keteranganCol,
+    kie132Col: kie132Col,
     identityCols: identityCols,
     lockedCols: lockedCols,
     maxMetaCol: maxMetaCol,
@@ -175,13 +191,25 @@ function roundTwoDecimals_(num) {
 }
 
 function getValidationTargetsForKecamatan_(acehHeaders, kabupaten, kecamatan) {
+  const targetKab = normalizeIdentity_(kabupaten);
+  const targetKec = normalizeIdentity_(kecamatan);
+  const cacheKey = 'skp_vt_v1_' + makeCacheHash_(acehHeaders.length + '|' + targetKab + '||' + targetKec);
+
+  try {
+    const cache = CacheService.getScriptCache();
+    const cachedRaw = cache.get(cacheKey);
+    if (cachedRaw !== null) {
+      return cachedRaw === 'NULL' ? null : JSON.parse(cachedRaw);
+    }
+  } catch (ignore) {}
+
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const valSheet = ss.getSheetByName(VALIDATION_SHEET_NAME);
   if (!valSheet || valSheet.getLastRow() < 2 || valSheet.getLastColumn() < 3) {
     return null;
   }
 
-  const valRows = valSheet.getDataRange().getDisplayValues();
+  const valRows = valSheet.getDataRange().getValues();
   const valHeaders = valRows[0] || [];
 
   let valKabCol = 0;
@@ -211,45 +239,109 @@ function getValidationTargetsForKecamatan_(acehHeaders, kabupaten, kecamatan) {
   if (!valKabCol) valKabCol = 1;
   if (!valKecCol) valKecCol = 2;
 
-  const targetKab = normalizeIdentity_(kabupaten);
-  const targetKec = normalizeIdentity_(kecamatan);
+  let matchedTargets = null;
+  const cacheBatch = {};
 
   for (let r = 1; r < valRows.length; r++) {
     const row = valRows[r];
-    if (
-      normalizeIdentity_(row[valKabCol - 1]) === targetKab &&
-      normalizeIdentity_(row[valKecCol - 1]) === targetKec
-    ) {
-      const targets = {};
-      mappedCols.forEach(function (m) {
-        targets[m.acehCol] = parseNumericValue_(row[m.valIdx]);
-      });
-      return targets;
+    const rowKab = normalizeIdentity_(row[valKabCol - 1]);
+    const rowKec = normalizeIdentity_(row[valKecCol - 1]);
+    if (!rowKab && !rowKec) continue;
+
+    const targets = {};
+    mappedCols.forEach(function (m) {
+      targets[m.acehCol] = parseNumericValue_(row[m.valIdx]);
+    });
+
+    const rowKey = 'skp_vt_v1_' + makeCacheHash_(acehHeaders.length + '|' + rowKab + '||' + rowKec);
+    cacheBatch[rowKey] = JSON.stringify(targets);
+
+    if (rowKab === targetKab && rowKec === targetKec) {
+      matchedTargets = targets;
     }
   }
 
-  return null;
+  if (!matchedTargets) {
+    cacheBatch[cacheKey] = 'NULL';
+  }
+
+  try {
+    CacheService.getScriptCache().putAll(cacheBatch, SCRIPT_CACHE_TTL_SECONDS);
+  } catch (ignore) {}
+
+  return matchedTargets;
 }
 
-function getKecamatanRowIndices_(sheet, lastRow, meta, kabupaten, kecamatan) {
+function expandRowIndexRanges_(ranges) {
+  const indices = [];
+  if (!Array.isArray(ranges)) return indices;
+  for (let i = 0; i < ranges.length; i++) {
+    const start = parseInt(ranges[i][0], 10);
+    const len = parseInt(ranges[i][1], 10);
+    for (let j = 0; j < len; j++) {
+      indices.push(start + j);
+    }
+  }
+  return indices;
+}
+
+function getKecamatanRowIndices_(sheet, lastRow, meta, kabupaten, kecamatan, bypassCache) {
   if (lastRow < 2) {
     return [];
   }
-  const idMaxCol = Math.max(meta.kabupatenCol, meta.kecamatanCol);
-  const idValues = sheet.getRange(2, 1, lastRow - 1, idMaxCol).getDisplayValues();
   const targetKab = normalizeIdentity_(kabupaten);
   const targetKec = normalizeIdentity_(kecamatan);
-  const indices = [];
+  const cacheKey = 'skp_ki_v1_' + lastRow + '_' + makeCacheHash_(targetKab + '||' + targetKec);
+
+  if (!bypassCache) {
+    try {
+      const cachedRaw = CacheService.getScriptCache().get(cacheKey);
+      if (cachedRaw !== null) {
+        return expandRowIndexRanges_(JSON.parse(cachedRaw));
+      }
+    } catch (ignore) {}
+  }
+
+  const idMaxCol = Math.max(meta.kabupatenCol, meta.kecamatanCol);
+  const idValues = sheet.getRange(2, 1, lastRow - 1, idMaxCol).getValues();
+  const groupedRangesByKec = {};
+  const lastRowByKec = {};
 
   for (let i = 0; i < idValues.length; i++) {
     const rowKab = normalizeIdentity_(idValues[i][meta.kabupatenCol - 1]);
     const rowKec = normalizeIdentity_(idValues[i][meta.kecamatanCol - 1]);
-    if (rowKab === targetKab && rowKec === targetKec) {
-      indices.push(i + 2);
+    if (!rowKab && !rowKec) continue;
+
+    const kecKey = rowKab + '||' + rowKec;
+    const rowNum = i + 2;
+    if (!groupedRangesByKec[kecKey]) {
+      groupedRangesByKec[kecKey] = [[rowNum, 1]];
+      lastRowByKec[kecKey] = rowNum;
+    } else if (rowNum === lastRowByKec[kecKey] + 1) {
+      const arr = groupedRangesByKec[kecKey];
+      arr[arr.length - 1][1] += 1;
+      lastRowByKec[kecKey] = rowNum;
+    } else {
+      groupedRangesByKec[kecKey].push([rowNum, 1]);
+      lastRowByKec[kecKey] = rowNum;
     }
   }
 
-  return indices;
+  const targetKecKey = targetKab + '||' + targetKec;
+  const targetRanges = groupedRangesByKec[targetKecKey] || [];
+  const cacheBatch = {};
+  Object.keys(groupedRangesByKec).forEach(function (k) {
+    cacheBatch['skp_ki_v1_' + lastRow + '_' + makeCacheHash_(k)] = JSON.stringify(groupedRangesByKec[k]);
+  });
+  if (!groupedRangesByKec[targetKecKey]) {
+    cacheBatch[cacheKey] = '[]';
+  }
+
+  try {
+    CacheService.getScriptCache().putAll(cacheBatch, SCRIPT_CACHE_TTL_SECONDS);
+  } catch (ignore) {}
+
+  return expandRowIndexRanges_(targetRanges);
 }
 
 function groupContiguousRanges_(rowIndices) {
@@ -274,66 +366,282 @@ function groupContiguousRanges_(rowIndices) {
   return groups;
 }
 
-function evaluateKecamatanValidation_(sheet, lastRow, lastCol, meta, currentRowIndex, kabupaten, kecamatan, targetsMap, onlyCols, precomputedRowIndices, overrideCurrentRowMap) {
-  if (!targetsMap) {
-    return {};
+function extractPkbIdentityKey_(pkbVal, nipVal) {
+  const nipDigits = String(nipVal || '').replace(/[^0-9]/g, '');
+  if (nipDigits !== '') {
+    return 'NIP:' + nipDigits;
   }
-  const targetColKeys = Object.keys(targetsMap).filter(function (k) {
-    const ci = parseInt(k, 10);
-    return ci >= 1 && ci <= lastCol && (!onlyCols || onlyCols.indexOf(ci) !== -1);
-  });
+  const nameNorm = normalizeIdentity_(pkbVal);
+  if (nameNorm === '' || nameNorm === '-' || nameNorm === 'TIDAK ADA' || nameNorm === 'KOSONG') {
+    return '';
+  }
+  return 'NAME:' + nameNorm;
+}
+
+function evaluateKecamatanValidation_(sheet, lastRow, lastCol, meta, currentRowIndex, kabupaten, kecamatan, targetsMap, onlyCols, precomputedRowIndices, overrideCurrentRowMap, villagesOut) {
+  const targetColKeys = targetsMap
+    ? Object.keys(targetsMap).filter(function (k) {
+        const ci = parseInt(k, 10);
+        return ci >= 1 && ci <= lastCol && (!onlyCols || onlyCols.indexOf(ci) !== -1);
+      })
+    : [];
+
+  if (
+    meta.kie132Col
+    && meta.kie132Col >= 1
+    && meta.kie132Col <= lastCol
+    && (!onlyCols || onlyCols.indexOf(meta.kie132Col) !== -1)
+    && targetColKeys.indexOf(String(meta.kie132Col)) === -1
+  ) {
+    targetColKeys.push(String(meta.kie132Col));
+  }
+
   if (targetColKeys.length === 0) {
     return {};
   }
 
-  const rowIndices = (Array.isArray(precomputedRowIndices) && precomputedRowIndices.length > 0)
-    ? precomputedRowIndices
-    : getKecamatanRowIndices_(sheet, lastRow, meta, kabupaten, kecamatan);
+  const usedCachedRowIndices = !(Array.isArray(precomputedRowIndices) && precomputedRowIndices.length > 0);
+  const rowIndices = usedCachedRowIndices
+    ? getKecamatanRowIndices_(sheet, lastRow, meta, kabupaten, kecamatan, false)
+    : precomputedRowIndices;
   if (rowIndices.length === 0) {
     return {};
   }
 
+  const targetKabNorm = normalizeIdentity_(kabupaten);
+  const targetKecNorm = normalizeIdentity_(kecamatan);
   const rowGroups = groupContiguousRanges_(rowIndices);
   const totals = {};
-  let currentRowValues = {};
+  const currentRowValues = {};
+  const collectVillages = Array.isArray(villagesOut);
+  const villageValuesByCol = {};
+  const pkbGroups = {};
+  const emptyPkbRowIndices = [];
+  let currentRowPkbKey = '';
+  let cacheMismatchDetected = false;
 
   targetColKeys.forEach(function (k) {
     totals[k] = 0;
     currentRowValues[k] = 0;
+    if (collectVillages) {
+      villageValuesByCol[k] = {};
+    }
   });
 
   rowGroups.forEach(function (g) {
+    if (cacheMismatchDetected) return;
     const vals = sheet.getRange(g.startRow, 1, g.numRows, lastCol).getDisplayValues();
     for (let r = 0; r < vals.length; r++) {
       const actualRow = g.startRow + r;
       const rowData = vals[r];
+      const getRowCell = function (colIdx) {
+        if (!colIdx || colIdx > rowData.length) return '';
+        const v = rowData[colIdx - 1];
+        return v !== undefined && v !== null ? String(v).trim() : '';
+      };
+
+      if (
+        usedCachedRowIndices
+        && (
+          normalizeIdentity_(getRowCell(meta.kabupatenCol)) !== targetKabNorm
+          || normalizeIdentity_(getRowCell(meta.kecamatanCol)) !== targetKecNorm
+        )
+      ) {
+        cacheMismatchDetected = true;
+        return;
+      }
+
+      const pkbOverride = meta.pkbCol && actualRow === currentRowIndex
+        && overrideCurrentRowMap
+        && Object.prototype.hasOwnProperty.call(overrideCurrentRowMap, String(meta.pkbCol));
+      const nipOverride = meta.nipCol && actualRow === currentRowIndex
+        && overrideCurrentRowMap
+        && Object.prototype.hasOwnProperty.call(overrideCurrentRowMap, String(meta.nipCol));
+      const rowPkbVal = String(pkbOverride ? (overrideCurrentRowMap[String(meta.pkbCol)] ?? '') : getRowCell(meta.pkbCol)).trim();
+      const rowNipVal = String(nipOverride ? (overrideCurrentRowMap[String(meta.nipCol)] ?? '') : getRowCell(meta.nipCol)).trim();
+      const pkbKey = extractPkbIdentityKey_(rowPkbVal, rowNipVal);
+
+      if (actualRow === currentRowIndex) {
+        currentRowPkbKey = pkbKey;
+      }
+
+      if (collectVillages) {
+        villagesOut.push({
+          rowIndex: actualRow,
+          kodeDesa: getRowCell(meta.kodeDesaCol),
+          desa: getRowCell(meta.desaCol),
+          pkb: rowPkbVal,
+          nip: rowNipVal,
+          pkbKey: pkbKey,
+          isCurrent: actualRow === currentRowIndex,
+        });
+      }
+
       targetColKeys.forEach(function (k) {
         const ci = parseInt(k, 10);
         const hasOverride = actualRow === currentRowIndex
           && overrideCurrentRowMap
           && Object.prototype.hasOwnProperty.call(overrideCurrentRowMap, k);
-        const num = parseNumericValue_(hasOverride ? overrideCurrentRowMap[k] : rowData[ci - 1]);
+        const rawCellVal = hasOverride
+          ? String(overrideCurrentRowMap[k] !== undefined && overrideCurrentRowMap[k] !== null ? overrideCurrentRowMap[k] : '').trim()
+          : getRowCell(ci);
+        const num = parseNumericValue_(rawCellVal);
         totals[k] += num;
         if (actualRow === currentRowIndex) {
           currentRowValues[k] = num;
         }
+        if (collectVillages) {
+          villageValuesByCol[k][String(actualRow)] = rawCellVal;
+        }
       });
+
+      if (meta.kie132Col && targetColKeys.indexOf(String(meta.kie132Col)) !== -1) {
+        const kieKey = String(meta.kie132Col);
+        const kieHasOverride = actualRow === currentRowIndex
+          && overrideCurrentRowMap
+          && Object.prototype.hasOwnProperty.call(overrideCurrentRowMap, kieKey);
+        const kieRawVal = kieHasOverride
+          ? String(overrideCurrentRowMap[kieKey] !== undefined && overrideCurrentRowMap[kieKey] !== null ? overrideCurrentRowMap[kieKey] : '').trim()
+          : getRowCell(meta.kie132Col);
+        const kieNum = parseNumericValue_(kieRawVal);
+
+        if (pkbKey !== '') {
+          if (!pkbGroups[pkbKey]) {
+            pkbGroups[pkbKey] = {
+              key: pkbKey,
+              pkb: rowPkbVal,
+              nip: rowNipVal,
+              rowIndices: [],
+              kieTotal: 0,
+              villageCount: 0,
+            };
+          } else {
+            if (!pkbGroups[pkbKey].pkb && rowPkbVal) pkbGroups[pkbKey].pkb = rowPkbVal;
+            if (!pkbGroups[pkbKey].nip && rowNipVal) pkbGroups[pkbKey].nip = rowNipVal;
+          }
+          pkbGroups[pkbKey].rowIndices.push(actualRow);
+          pkbGroups[pkbKey].villageCount++;
+          pkbGroups[pkbKey].kieTotal += kieNum;
+        } else {
+          emptyPkbRowIndices.push(actualRow);
+        }
+      }
     }
   });
 
+  if (cacheMismatchDetected) {
+    const freshRowIndices = getKecamatanRowIndices_(sheet, lastRow, meta, kabupaten, kecamatan, true);
+    if (Array.isArray(villagesOut)) {
+      villagesOut.length = 0;
+    }
+    return evaluateKecamatanValidation_(
+      sheet,
+      lastRow,
+      lastCol,
+      meta,
+      currentRowIndex,
+      kabupaten,
+      kecamatan,
+      targetsMap,
+      onlyCols,
+      freshRowIndices,
+      overrideCurrentRowMap,
+      villagesOut
+    );
+  }
+
+  const pkbGroupKeys = Object.keys(pkbGroups);
   const result = {};
   targetColKeys.forEach(function (k) {
+    const isKie132Col = Boolean(meta.kie132Col && Number(k) === meta.kie132Col);
+
+    if (isKie132Col) {
+      const pkbBreakdown = pkbGroupKeys.map(function (pk) {
+        const g = pkbGroups[pk];
+        const gTotal = roundTwoDecimals_(g.kieTotal);
+        const gDiff = roundTwoDecimals_(gTotal - KIE_132_PER_PKB);
+        return {
+          key: g.key,
+          pkb: g.pkb || (g.nip ? ('NIP ' + g.nip) : 'Tanpa Nama'),
+          nip: g.nip,
+          villageCount: g.villageCount,
+          target: KIE_132_PER_PKB,
+          total: gTotal,
+          diff: gDiff,
+          matched: Math.abs(gDiff) < 1e-6,
+          isCurrentPkb: g.key === currentRowPkbKey,
+        };
+      });
+
+      const activePkbGroup = (currentRowPkbKey !== '' && pkbGroups[currentRowPkbKey])
+        ? pkbGroups[currentRowPkbKey]
+        : null;
+      const target = KIE_132_PER_PKB;
+      const pkbTotal = activePkbGroup
+        ? roundTwoDecimals_(activePkbGroup.kieTotal)
+        : roundTwoDecimals_(currentRowValues[k]);
+      const otherDesaTotal = activePkbGroup
+        ? roundTwoDecimals_(pkbTotal - currentRowValues[k])
+        : 0;
+      const diff = roundTwoDecimals_(pkbTotal - target);
+      const hasEmptyPkb = !activePkbGroup;
+
+      const entry = {
+        target: target,
+        kecamatanTotal: pkbTotal,
+        otherDesaTotal: otherDesaTotal,
+        diff: diff,
+        matched: !hasEmptyPkb && Math.abs(diff) < 1e-6,
+        ruleType: 'per_pkb',
+        perPkbTarget: KIE_132_PER_PKB,
+        pkbCount: pkbGroupKeys.length,
+        currentPkbKey: currentRowPkbKey,
+        currentPkbName: activePkbGroup ? (activePkbGroup.pkb || activePkbGroup.nip) : '',
+        currentPkbVillageCount: activePkbGroup ? activePkbGroup.villageCount : 1,
+        hasEmptyPkb: hasEmptyPkb,
+        pkbBreakdown: pkbBreakdown,
+      };
+
+      if (!collectVillages) {
+        const colorGroups = pkbGroupKeys.map(function (pk) {
+          const g = pkbGroups[pk];
+          const gDiff = roundTwoDecimals_(g.kieTotal - KIE_132_PER_PKB);
+          return {
+            rowIndices: g.rowIndices,
+            color: Math.abs(gDiff) < 1e-6 ? COLOR_VALID_GREEN : COLOR_INVALID_RED,
+          };
+        });
+        if (emptyPkbRowIndices.length > 0) {
+          colorGroups.push({
+            rowIndices: emptyPkbRowIndices,
+            color: COLOR_INVALID_RED,
+          });
+        }
+        entry._colorGroups = colorGroups;
+      }
+
+      if (collectVillages) {
+        entry.villageValues = villageValuesByCol[k];
+      }
+      result[k] = entry;
+      return;
+    }
+
     const target = roundTwoDecimals_(targetsMap[k]);
     const kecamatanTotal = roundTwoDecimals_(totals[k]);
     const otherDesaTotal = roundTwoDecimals_(kecamatanTotal - currentRowValues[k]);
     const diff = roundTwoDecimals_(kecamatanTotal - target);
-    result[k] = {
+    const entry = {
       target: target,
       kecamatanTotal: kecamatanTotal,
       otherDesaTotal: otherDesaTotal,
       diff: diff,
       matched: Math.abs(diff) < 1e-6,
     };
+    if (collectVillages) {
+      entry.villageValues = villageValuesByCol[k];
+    }
+    result[k] = entry;
   });
 
   return result;
@@ -481,6 +789,7 @@ function buildRowResponse_(sheet, rowIndex, lastCol, precomputed) {
   const targetsMap = precomputed.targetsMap !== undefined
     ? precomputed.targetsMap
     : getValidationTargetsForKecamatan_(headers, kabupatenVal, kecamatanVal);
+  const kecamatanVillages = [];
   const validationMap = evaluateKecamatanValidation_(
     sheet,
     lastRow,
@@ -492,7 +801,8 @@ function buildRowResponse_(sheet, rowIndex, lastCol, precomputed) {
     targetsMap,
     null,
     precomputed.kecRowIndices || null,
-    null
+    null,
+    kecamatanVillages
   );
 
   const columns = [];
@@ -535,6 +845,7 @@ function buildRowResponse_(sheet, rowIndex, lastCol, precomputed) {
     keterangan: ketVal,
     isUpdated: ketVal !== '',
     hasValidationTab: Boolean(targetsMap),
+    kecamatanVillages: kecamatanVillages,
     lockedColumns: meta.lockedCols,
     columns: columns,
   };
@@ -614,6 +925,7 @@ function doPost(e) {
       });
     }
 
+    const confirmNoChanges = Boolean(payload.confirmNoChanges);
     const updates = payload.updates || {};
     let updatedCount = 0;
     let pkbUpdated = false;
@@ -646,16 +958,57 @@ function doPost(e) {
       updatedCount++;
     });
 
-    if (updatedCount === 0) {
+    if (updatedCount === 0 && !confirmNoChanges) {
       return jsonOutput_({
         success: false,
         error: 'Tidak ada kolom valid (kolom PKB/NIP/indikator) untuk diperbarui.',
       });
     }
 
-    const validatedChangedCols = targetsMap
-      ? changedCols.filter(function (c) { return Object.prototype.hasOwnProperty.call(targetsMap, String(c)); })
-      : [];
+    if (updatedCount === 0 && confirmNoChanges) {
+      const existingKet = (meta.keteranganCol && meta.keteranganCol <= rowVals.length)
+        ? String(rowVals[meta.keteranganCol - 1] || '').trim()
+        : '';
+      if (existingKet !== '') {
+        return jsonOutput_({
+          success: false,
+          error: 'Desa ini sudah tercatat pernah diperbarui sebelumnya.',
+        });
+      }
+
+      const rowBgsForConfirm = sheet.getRange(rowIndex, 1, 1, currentLastCol).getBackgrounds()[0];
+      let redCountForConfirm = 0;
+      for (let c = 0; c < currentLastCol; c++) {
+        const colIdx = c + 1;
+        const isIdentity = meta.identityCols.indexOf(colIdx) !== -1;
+        const isSystem = colIdx === meta.keteranganCol;
+        const isPkb = colIdx === meta.pkbCol || colIdx === meta.nipCol;
+        if (!isIdentity && !isSystem && !isPkb && classifyColorGroup_(rowBgsForConfirm[c]) === 'red') {
+          redCountForConfirm++;
+        }
+      }
+
+      if (redCountForConfirm > 0) {
+        return jsonOutput_({
+          success: false,
+          error: 'Konfirmasi tidak dapat dilakukan karena masih ada ' + redCountForConfirm + ' indikator berwarna merah pada desa ini. Silakan perbarui indikator merah terlebih dahulu.',
+        });
+      }
+    }
+
+    const validatedChangedCols = changedCols.filter(function (c) {
+      return (targetsMap && Object.prototype.hasOwnProperty.call(targetsMap, String(c)))
+        || (meta.kie132Col && c === meta.kie132Col);
+    });
+    if (
+      pkbUpdated
+      && meta.kie132Col
+      && meta.kie132Col >= 1
+      && meta.kie132Col <= currentLastCol
+      && validatedChangedCols.indexOf(meta.kie132Col) === -1
+    ) {
+      validatedChangedCols.push(meta.kie132Col);
+    }
     const validationResults = [];
     const statusByCol = {};
     let kecRowIndices = null;
@@ -681,10 +1034,19 @@ function doPost(e) {
         const info = evalMap[String(ci)];
         if (!info) return;
         const color = info.matched ? COLOR_VALID_GREEN : COLOR_INVALID_RED;
-        rowGroups.forEach(function (g) {
-          sheet.getRange(g.startRow, ci, g.numRows, 1).setBackground(color);
-        });
-        statusByCol[ci] = info.matched ? 'Sesuai -> Hijau' : 'Belum Sesuai -> Merah';
+        if (info.ruleType === 'per_pkb' && Array.isArray(info._colorGroups)) {
+          info._colorGroups.forEach(function (cg) {
+            groupContiguousRanges_(cg.rowIndices).forEach(function (g) {
+              sheet.getRange(g.startRow, ci, g.numRows, 1).setBackground(cg.color);
+            });
+          });
+          statusByCol[ci] = info.matched ? 'Sesuai PKB -> Hijau' : 'Belum Sesuai PKB -> Merah';
+        } else {
+          rowGroups.forEach(function (g) {
+            sheet.getRange(g.startRow, ci, g.numRows, 1).setBackground(color);
+          });
+          statusByCol[ci] = info.matched ? 'Sesuai -> Hijau' : 'Belum Sesuai -> Merah';
+        }
         validationResults.push({
           colIndex: ci,
           colLetter: colIndexToLetter_(ci),
@@ -707,7 +1069,11 @@ function doPost(e) {
     const ketCol = ensureKeteranganColumn_(sheet, headers, meta);
     const ketCell = sheet.getRange(rowIndex, ketCol);
     ketCell.setNumberFormat('@');
-    ketCell.setValue('Sudah Diubah (' + updatedAt + ') | Kolom: ' + changedLabels.join(', '));
+    if (updatedCount === 0 && confirmNoChanges) {
+      ketCell.setValue('Sudah Dicek / Sesuai (' + updatedAt + ')');
+    } else {
+      ketCell.setValue('Sudah Diubah (' + updatedAt + ') | Kolom: ' + changedLabels.join(', '));
+    }
     ketCell.setBackground('#e0f2fe');
 
     SpreadsheetApp.flush();
@@ -726,6 +1092,7 @@ function doPost(e) {
       kecRowIndices: kecRowIndices,
     });
     fresh.success = true;
+    fresh.confirmed = Boolean(updatedCount === 0 && confirmNoChanges);
     fresh.updatedCount = updatedCount;
     fresh.pkbUpdated = pkbUpdated;
     fresh.validationResults = validationResults;

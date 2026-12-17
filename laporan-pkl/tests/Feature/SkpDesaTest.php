@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Services\SkpDesaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
@@ -55,6 +56,10 @@ class SkpDesaTest extends TestCase
         $response->assertSee('Sudah Update');
         $response->assertSee('Belum Update');
         $response->assertSee('Kec. Belum Update');
+        $response->assertSee('Konfirmasi Data Sudah Sesuai');
+        $response->assertSee('canConfirmVillageAsValid', false);
+        $response->assertSee('openValidationBreakdown', false);
+        $response->assertSee('Lihat rincian desa');
         $response->assertSee('Detail Status Update Desa');
         $response->assertSee("openStatusModal('updated')", false);
         $response->assertSee("openStatusModal('not_updated')", false);
@@ -153,6 +158,10 @@ class SkpDesaTest extends TestCase
                 'nip' => '198409062010011009',
                 'keterangan' => 'Sudah Diubah (15/12/2026 15:10) | Kolom: K',
                 'isUpdated' => true,
+                'kecamatanVillages' => [
+                    ['rowIndex' => 2, 'kodeDesa' => '2001', 'desa' => 'KEUDE BAKONGAN', 'pkb' => 'SAID RAYDHA HAJMAR', 'isCurrent' => true],
+                    ['rowIndex' => 3, 'kodeDesa' => '2002', 'desa' => 'UJONG MANGKI', 'pkb' => 'AZIZAH', 'isCurrent' => false],
+                ],
                 'columns' => [
                     ['colIndex' => 1, 'colLetter' => 'A', 'header' => 'KABUPATEN', 'value' => 'ACEH SELATAN', 'bgColor' => '#ffffff', 'colorGroup' => 'none', 'role' => 'identity', 'editable' => false],
                     ['colIndex' => 2, 'colLetter' => 'B', 'header' => 'KODE KECAMATAN', 'value' => '0101', 'bgColor' => '#ffffff', 'colorGroup' => 'none', 'role' => 'identity', 'editable' => false],
@@ -163,7 +172,8 @@ class SkpDesaTest extends TestCase
                     ['colIndex' => 7, 'colLetter' => 'G', 'header' => 'NIP', 'value' => '198409062010011009', 'bgColor' => '#ffffff', 'colorGroup' => 'none', 'role' => 'pkb', 'editable' => true],
                     ['colIndex' => 8, 'colLetter' => 'H', 'header' => 'Tersedianya laporan cakupan mCPR sebesar 61.9%', 'value' => '61.9%', 'bgColor' => '#92d050', 'colorGroup' => 'green', 'role' => 'indicator', 'editable' => true],
                     ['colIndex' => 10, 'colLetter' => 'J', 'header' => 'Target Peserta KB MKJP', 'value' => '150', 'bgColor' => '#00b0f0', 'colorGroup' => 'blue', 'role' => 'indicator', 'editable' => true],
-                    ['colIndex' => 11, 'colLetter' => 'K', 'header' => 'Target Peserta KB Non MKJP', 'value' => '156', 'bgColor' => '#ff0000', 'colorGroup' => 'red', 'role' => 'indicator', 'editable' => true, 'validation' => ['target' => 626, 'kecamatanTotal' => 482, 'otherDesaTotal' => 326, 'diff' => -144, 'matched' => false]],
+                    ['colIndex' => 11, 'colLetter' => 'K', 'header' => 'Target Peserta KB Non MKJP', 'value' => '156', 'bgColor' => '#ff0000', 'colorGroup' => 'red', 'role' => 'indicator', 'editable' => true, 'validation' => ['target' => 626, 'kecamatanTotal' => 482, 'otherDesaTotal' => 326, 'diff' => -144, 'matched' => false, 'villageValues' => ['2' => '156', '3' => '326']]],
+                    ['colIndex' => 17, 'colLetter' => 'Q', 'header' => 'Tersedianya laporan Kegiatan Komunikasi, Informasi, dan Edukasi Program Bangga Kencana Kepada Masyarakat sebanyak 132 kali', 'value' => '44', 'bgColor' => '#ff0000', 'colorGroup' => 'red', 'role' => 'indicator', 'editable' => true, 'validation' => ['target' => 132, 'kecamatanTotal' => 100, 'otherDesaTotal' => 56, 'diff' => -32, 'matched' => false, 'ruleType' => 'per_pkb', 'perPkbTarget' => 132, 'pkbCount' => 2, 'currentPkbKey' => 'NIP:198409062010011009', 'currentPkbName' => 'SAID RAYDHA HAJMAR', 'currentPkbVillageCount' => 3, 'hasEmptyPkb' => false, 'pkbBreakdown' => [['key' => 'NIP:198409062010011009', 'pkb' => 'SAID RAYDHA HAJMAR', 'villageCount' => 3, 'target' => 132, 'total' => 100, 'diff' => -32, 'matched' => false, 'isCurrentPkb' => true], ['key' => 'NIP:197507292008012002', 'pkb' => 'AZIZAH', 'villageCount' => 4, 'target' => 132, 'total' => 164, 'diff' => 32, 'matched' => false, 'isCurrentPkb' => false]], 'villageValues' => ['2' => '44', '3' => '164']]],
                     ['colIndex' => 45, 'colLetter' => 'AS', 'header' => 'KETERANGAN', 'value' => 'Sudah Diubah (15/12/2026 15:10) | Kolom: K', 'bgColor' => '#e0f2fe', 'colorGroup' => 'blue', 'role' => 'system', 'editable' => false],
                 ],
             ], 200),
@@ -184,8 +194,17 @@ class SkpDesaTest extends TestCase
             ->assertJsonPath('columns.9.colorGroup', 'red')
             ->assertJsonPath('columns.9.validation.target', 626)
             ->assertJsonPath('columns.9.validation.matched', false)
-            ->assertJsonPath('columns.10.role', 'system')
-            ->assertJsonPath('columns.10.editable', false);
+            ->assertJsonPath('columns.9.validation.villageValues.3', '326')
+            ->assertJsonPath('columns.10.validation.ruleType', 'per_pkb')
+            ->assertJsonPath('columns.10.validation.perPkbTarget', 132)
+            ->assertJsonPath('columns.10.validation.pkbCount', 2)
+            ->assertJsonPath('columns.10.validation.target', 132)
+            ->assertJsonPath('columns.10.validation.matched', false)
+            ->assertJsonPath('columns.10.validation.pkbBreakdown.0.total', 100)
+            ->assertJsonPath('columns.10.validation.pkbBreakdown.1.total', 164)
+            ->assertJsonPath('kecamatanVillages.1.desa', 'UJONG MANGKI')
+            ->assertJsonPath('columns.11.role', 'system')
+            ->assertJsonPath('columns.11.editable', false);
     }
 
     public function test_skp_desa_update_row_forwards_valid_updates_and_clears_regions_cache_when_pkb_updated(): void
@@ -306,5 +325,82 @@ class SkpDesaTest extends TestCase
             ->assertJsonPath('updatedCount', 1);
 
         Http::assertSentCount(2);
+    }
+
+    public function test_skp_desa_confirm_no_changes_marks_village_as_updated_without_editing_cells(): void
+    {
+        $scriptUrl = 'https://script.google.com/macros/s/dummy-skp-desa/exec';
+        Config::set('services.google_script.skp_desa', $scriptUrl);
+
+        Cache::put(SkpDesaService::REGIONS_CACHE_KEY, ['dummy' => true], 300);
+
+        $capturedPayload = null;
+        Http::fake([
+            $scriptUrl => function ($request) use (&$capturedPayload) {
+                $capturedPayload = $request->data();
+                return Http::response([
+                    'success' => true,
+                    'confirmed' => true,
+                    'rowIndex' => 2,
+                    'kabupaten' => 'ACEH SELATAN',
+                    'kecamatan' => 'BAKONGAN',
+                    'desa' => 'KEUDE BAKONGAN',
+                    'keterangan' => 'Sudah Dicek / Sesuai (17/12/2026 09:50)',
+                    'isUpdated' => true,
+                    'updatedCount' => 0,
+                    'updatedAt' => '17/12/2026 09:50:00',
+                    'columns' => [],
+                ], 200);
+            },
+        ]);
+
+        $response = $this->postJson('/update-skp-desa/row', [
+            'rowIndex' => 2,
+            'kabupaten' => 'ACEH SELATAN',
+            'kecamatan' => 'BAKONGAN',
+            'desa' => 'KEUDE BAKONGAN',
+            'confirmNoChanges' => true,
+            'updates' => [],
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('confirmed', true)
+            ->assertJsonPath('isUpdated', true)
+            ->assertJsonPath('updatedCount', 0);
+
+        $this->assertTrue((bool) ($capturedPayload['confirmNoChanges'] ?? false));
+        $this->assertFalse(Cache::has(SkpDesaService::REGIONS_CACHE_KEY));
+    }
+
+    public function test_skp_desa_row_endpoint_retries_once_on_connection_timeout(): void
+    {
+        $scriptUrl = 'https://script.google.com/macros/s/dummy-skp-desa/exec';
+        Config::set('services.google_script.skp_desa', $scriptUrl);
+
+        $calls = 0;
+        Http::fake([
+            $scriptUrl . '*' => function () use (&$calls) {
+                $calls++;
+                if ($calls === 1) {
+                    throw new ConnectionException('cURL error 28: Operation timed out after 25002 milliseconds');
+                }
+
+                return Http::response([
+                    'success' => true,
+                    'rowIndex' => 6,
+                    'desa' => 'DARUL IKHSAN',
+                    'columns' => [],
+                ], 200);
+            },
+        ]);
+
+        $response = $this->getJson('/update-skp-desa/row?rowIndex=6');
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('desa', 'DARUL IKHSAN');
+
+        $this->assertSame(2, $calls);
     }
 }

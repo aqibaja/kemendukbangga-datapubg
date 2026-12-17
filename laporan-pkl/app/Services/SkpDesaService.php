@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
@@ -35,7 +36,7 @@ class SkpDesaService
         }
 
         $cached = Cache::remember(self::REGIONS_CACHE_KEY, self::CACHE_TTL_SECONDS, function () use ($url) {
-            $response = Http::timeout(30)
+            $response = Http::timeout(45)
                 ->acceptJson()
                 ->get($url, ['action' => 'getRegions']);
 
@@ -87,13 +88,29 @@ class SkpDesaService
     public function getRow(int $rowIndex): array
     {
         $url = $this->requireUrl();
+        $maxAttempts = 2;
+        $response = null;
 
-        $response = Http::timeout(25)
-            ->acceptJson()
-            ->get($url, [
-                'action' => 'getRow',
-                'rowIndex' => $rowIndex,
-            ]);
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            try {
+                $response = Http::timeout(50)
+                    ->acceptJson()
+                    ->get($url, [
+                        'action' => 'getRow',
+                        'rowIndex' => $rowIndex,
+                    ]);
+                break;
+            } catch (ConnectionException $e) {
+                if ($attempt < $maxAttempts) {
+                    if (!app()->runningUnitTests()) {
+                        usleep(800000);
+                    }
+                    continue;
+                }
+
+                throw new \RuntimeException('Koneksi ke Google Spreadsheet terlalu lama (timeout). Silakan coba buka desa sekali lagi.', 0, $e);
+            }
+        }
 
         if (!$response->ok()) {
             throw new \RuntimeException('Gagal mengambil detail baris desa (HTTP ' . $response->status() . ').');
@@ -115,7 +132,7 @@ class SkpDesaService
      *
      * @throws \InvalidArgumentException|\RuntimeException
      */
-    public function updateRow(int $rowIndex, string $kabupaten, string $kecamatan, string $desa, array $updates): array
+    public function updateRow(int $rowIndex, string $kabupaten, string $kecamatan, string $desa, array $updates, bool $confirmNoChanges = false): array
     {
         $url = $this->requireUrl();
 
@@ -135,7 +152,7 @@ class SkpDesaService
             $cleanUpdates[(string) $colIndex] = $val === null ? '' : trim((string) $val);
         }
 
-        if ($cleanUpdates === []) {
+        if ($cleanUpdates === [] && !$confirmNoChanges) {
             throw new \InvalidArgumentException('Minimal harus ada 1 perubahan kolom yang dikirim.');
         }
 
@@ -146,13 +163,14 @@ class SkpDesaService
             'kecamatan' => trim($kecamatan),
             'desa' => trim($desa),
             'updates' => $cleanUpdates,
+            'confirmNoChanges' => $confirmNoChanges,
         ];
 
         $maxAttempts = 3;
         $json = null;
 
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
-            $response = Http::timeout(45)
+            $response = Http::timeout(55)
                 ->acceptJson()
                 ->asJson()
                 ->post($url, $payload);

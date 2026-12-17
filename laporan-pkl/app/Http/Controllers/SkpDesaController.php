@@ -82,10 +82,21 @@ class SkpDesaController extends Controller
             'kabupaten' => ['required', 'string', 'max:150'],
             'kecamatan' => ['required', 'string', 'max:150'],
             'desa' => ['required', 'string', 'max:150'],
-            'updates' => ['required', 'array', 'min:1'],
+            'updates' => ['nullable', 'array'],
+            'confirmNoChanges' => ['sometimes', 'boolean'],
         ]);
 
-        foreach (array_keys($validated['updates']) as $colKey) {
+        $updates = $validated['updates'] ?? [];
+        $confirmNoChanges = (bool) ($validated['confirmNoChanges'] ?? false);
+
+        if (!$confirmNoChanges && count($updates) === 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Minimal harus ada 1 perubahan kolom yang dikirim.',
+            ], 422);
+        }
+
+        foreach (array_keys($updates) as $colKey) {
             if (is_numeric($colKey) && in_array((int) $colKey, SkpDesaService::LOCKED_COLUMNS, true)) {
                 return response()->json([
                     'success' => false,
@@ -100,7 +111,8 @@ class SkpDesaController extends Controller
                 (string) $validated['kabupaten'],
                 (string) $validated['kecamatan'],
                 (string) $validated['desa'],
-                $validated['updates']
+                $updates,
+                $confirmNoChanges
             );
 
             return response()->json($result);
